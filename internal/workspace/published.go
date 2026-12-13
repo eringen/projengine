@@ -42,15 +42,17 @@ func NewPublished(ctx context.Context, repo, branch string) (*Published, error) 
 }
 
 type cappedOutput struct {
-	bytes.Buffer
+	// Do not embed bytes.Buffer: its promoted ReadFrom method would let
+	// io.Copy bypass Write and therefore bypass the output limit.
+	data  bytes.Buffer
 	limit int
 }
 
 func (b *cappedOutput) Write(data []byte) (int, error) {
-	if len(data) > b.limit-b.Len() {
+	if len(data) > b.limit-b.data.Len() {
 		return 0, errors.New("published Git output limit exceeded")
 	}
-	return b.Buffer.Write(data)
+	return b.data.Write(data)
 }
 
 func (p *Published) git(ctx context.Context, limit int, input string, args ...string) ([]byte, error) {
@@ -64,7 +66,7 @@ func (p *Published) git(ctx context.Context, limit int, input string, args ...st
 	if err := cmd.Run(); err != nil {
 		return nil, errors.New("published Git source is unavailable or exceeds its read limits")
 	}
-	return out.Bytes(), nil
+	return out.data.Bytes(), nil
 }
 
 func (p *Published) Read(ctx context.Context) (Snapshot, error) {

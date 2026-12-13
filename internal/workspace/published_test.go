@@ -132,6 +132,9 @@ func TestPublishedChangesIgnoreWriterLockAndPreserveDrafts(t *testing.T) {
 func TestPublishedRejectsUnsafeEntriesAndConfiguration(t *testing.T) {
 	writer, repo, _, source := publishedFixture(t)
 	ctx := context.Background()
+	if _, err := source.git(ctx, 1, "", "rev-parse", "--is-bare-repository"); err == nil {
+		t.Fatal("Git subprocess bypassed output limit")
+	}
 	if _, err := NewPublished(ctx, writer, "main"); err == nil {
 		t.Fatal("accepted non-bare source")
 	}
