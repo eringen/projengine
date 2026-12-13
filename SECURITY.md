@@ -18,8 +18,10 @@ by the example deployment.
   files are supplied. Use mode 600; do not commit them.
 - Admin requests use session authentication, exact same-origin checks, and CSRF
   protection. Sessions expire; rotate the session secret to invalidate them.
-- Only nine canonical human guidance paths are editable. Other Markdown records
-  are read-only in the UI and save handler. Files must already be Git-tracked.
+- Nine canonical human guidance paths are editable by default. An operator can
+  add specific root-level files with `-extra-guidance`; nested records remain
+  excluded. Other Markdown is read-only in the UI and save handler. Files must
+  already be Git-tracked.
 - Saves use writer locks, SHA256 revision checks, private backups, and atomic
   file replacement. The editor cannot create, rename, delete, commit, or push.
 - Markdown rendering and templates escape unsafe content. Responses are

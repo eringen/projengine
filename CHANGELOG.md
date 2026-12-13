@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Reuse an existing workspace's queue lock in the editor and sync service.
+- Configure extra root-level human guidance without changing application code.
+
 ## 0.1.0
 
 - Live Markdown task board, project views, activity, and workflow diagram.

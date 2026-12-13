@@ -206,6 +206,9 @@ The editor exposes nine canonical guidance files: `README.md`, `START_HERE.md`,
 and `templates/task.md`. Everything else is a read-only record. Unknown files
 default to read-only; the policy is in
 [`document_roles.go`](internal/workspace/document_roles.go).
+Existing workspaces can add a root-level guide with
+`-extra-guidance TEAM_RULES.md` (repeatable). Nested record paths are not allowed;
+all normal tracked-file, symlink, revision, and backup checks still apply.
 
 Only existing Git-tracked Markdown files can be opened. Explicit saves check
 workspace/queue locks and the file's SHA256 revision, write a private backup,
@@ -241,10 +244,14 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | `-session-secret-file` | disabled | Separate private session-signing secret |
 | `-backup-dir` | `~/.local/state/projengine/backups` | Backups outside the workspace |
 | `-workspace-lock` | `~/.local/state/projengine/workspace.lock` | Shared writer lock |
+| `-queue-lock` | `<workspace>/.projengine.lock` | Existing queue-helper lock path |
+| `-extra-guidance` | none | Additional root-level guidance filename; repeatable |
 | `-sync-status-file` | disabled | Health file from the optional sync service |
 | `-version` | — | Print the version and exit |
 
 Use a distinct state directory and lock when running multiple workspaces.
+When adopting an existing workspace, point `-queue-lock` and the sync service's
+`--queue-lock` at its current queue lock so existing writers keep coordinating.
 
 The dashboard and JSON API are readable by permitted network clients; only the
 Markdown administration area requires a login. The base configuration is for

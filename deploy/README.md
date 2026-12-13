@@ -75,6 +75,9 @@ The service example already includes this flag. `--state-dir`, `--lock`, and
 `--unit-dir` override configurator paths. Keep the application's workspace lock
 and sync service's `--lock` identical. The supplied unit names describe one
 workspace per service account; adapt names and state paths for multiple ones.
+For an existing task helper, set `--queue-lock` to its existing regular lock file
+and pass the same path as `-queue-lock` to the web app. Otherwise both default
+to `.projengine.lock` in the checkout. Keep it distinct from the workspace lock.
 
 The notification uses `PathExists`, and the service consumes it before reading
 Git. A push arriving during a sync leaves a fresh notification for the next run.
