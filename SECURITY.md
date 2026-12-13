@@ -6,9 +6,14 @@ clients can read task content. Only Markdown administration requires a login.
 Use an SSH tunnel for remote access when appropriate.
 
 Public/wildcard listen addresses and unexpected Host headers are rejected.
-Forwarded client and scheme headers are not trusted. Public TLS/reverse-proxy
-hosting needs a deliberate authentication and origin design; it is not provided
-by the example deployment.
+Forwarded client and scheme headers are not trusted. A private TLS proxy may
+use `-public-origin https://projects.example.test` with its hostname explicitly
+allowed. Admin origin checks then use that configured HTTPS origin, session and
+CSRF cookies are Secure, and admin reads on other allowed hosts redirect there.
+Direct HTTP dashboard reads remain available. The proxy must enforce the
+intended private access boundary: its private upstream connection does not prove
+that the original client is private. This option does not add dashboard
+authentication or make public hosting safe by itself.
 
 ## Files and edits
 

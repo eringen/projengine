@@ -246,6 +246,7 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | `-workspace-name` | `Workspace` | Label shown in the website |
 | `-listen` | `127.0.0.1:8092` | Explicit loopback or private address |
 | `-hosts` | `localhost,127.0.0.1` | Allowed HTTP hostnames; listen IP is also allowed |
+| `-public-origin` | disabled | Explicit HTTPS origin for a private TLS proxy; secure admin cookies |
 | `-admin-password-file` | disabled | Private admin password file |
 | `-session-secret-file` | disabled | Separate private session-signing secret |
 | `-backup-dir` | `~/.local/state/projengine/backups` | Backups outside the workspace |
@@ -262,9 +263,12 @@ When adopting an existing workspace, point `-queue-lock` and the sync service's
 The dashboard and JSON API are readable by permitted network clients; only the
 Markdown administration area requires a login. The base configuration is for
 localhost or a trusted private network. It rejects public/wildcard listen
-addresses and unexpected Host headers. Public HTTPS/reverse-proxy hosting is
-not a turnkey configuration; see [SECURITY.md](SECURITY.md) and the
-[deployment guide](deploy/README.md) before changing that boundary.
+addresses and unexpected Host headers. For a trusted private TLS proxy, include
+its hostname in `-hosts` and set `-public-origin https://projects.example.test`.
+Admin links on other allowed hosts redirect to that HTTPS origin, and session
+and CSRF cookies use Secure. Forwarded headers cannot change the trusted origin.
+The proxy must enforce private access; this option does not authenticate the
+dashboard. See [SECURITY.md](SECURITY.md) and the [deployment guide](deploy/README.md).
 
 ## Development
 

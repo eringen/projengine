@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
+
+- Support an explicit HTTPS origin behind a private reverse proxy, including
+  canonical admin redirects, secure cookies, and unchanged origin/host guards.
 
 - Add four selectable colour themes (`Default`, `Nord`, `Solarized Light`, and
   `Adwaita`) adapted from Nanolytica, with per-browser `localStorage`

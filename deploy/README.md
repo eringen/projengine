@@ -125,3 +125,25 @@ To stop automatic sync, disable its `.path` and `.timer` units, then stop
 still matches [post-receive](post-receive); preserve other hook integrations.
 Restore the prior app binary/unit to roll back the website. Workspace content
 and credentials are not part of an application rollback.
+
+## Private HTTPS reverse proxy
+
+When TLS terminates at a trusted private proxy, configure both its hostname and
+its exact browser-facing HTTPS origin:
+
+```sh
+./bin/projengine -listen 127.0.0.1:8092 \
+  -hosts localhost,projects.example.test \
+  -public-origin https://projects.example.test
+```
+
+Add the usual workspace/admin flags for an existing installation. The origin
+accepts only HTTPS with an allowed hostname, optional port, and no path, query,
+credentials, or fragment. The proxy must preserve Host and forward requests to
+the private listener. No forwarded scheme or client header is trusted.
+
+The dashboard remains readable on allowed direct addresses. Admin reads there
+redirect to the configured HTTPS address; admin writes must originate from that
+address. Session and CSRF cookies use Secure. Verify login, preview, no-change
+save, and logout through the proxy, not just the home page. Keep the proxy
+restricted to the intended network/users because the dashboard has no login.
