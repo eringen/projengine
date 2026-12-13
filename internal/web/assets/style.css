@@ -477,7 +477,6 @@ nav a {
   border-radius: 7px;
   color: var(--text-secondary);
   font-size: 13px;
-  transition: background .12s, color .12s;
 }
 nav a span { font-size: 18px; width: 18px; line-height: 1; }
 nav a:hover { background: var(--surface-hover); color: var(--ink); }
@@ -622,7 +621,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  transition: border-color .15s, background .15s;
+  transition: border-color .15s;
 }
 .stat:hover { border-color: var(--accent-soft-border); background: var(--surface-hover); }
 .stat > span {
@@ -729,7 +728,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  transition: box-shadow .15s, border-color .15s, background .15s;
+  transition: box-shadow .15s, border-color .15s;
   min-width: 0;
 }
 .task-card:hover {
@@ -942,7 +941,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   border-radius: 12px;
   padding: 22px;
   min-width: 0;
-  transition: border-color .15s, background .15s;
+  transition: border-color .15s;
 }
 .project-card:hover { border-color: var(--accent-soft-border); background: var(--surface-hover); }
 .project-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
@@ -1250,7 +1249,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .flow-dot.ready { fill: var(--dot-ready); }
 .flow-dot.active { fill: var(--dot-active); }
 .flow-dot.done { fill: var(--dot-done); }
-.flow-box { fill: var(--flow-box-bg); stroke: var(--flow-box-stroke); stroke-width: 1.5; transition: fill .15s, stroke .15s; }
+.flow-box { fill: var(--flow-box-bg); stroke: var(--flow-box-stroke); stroke-width: 1.5; transition: stroke .15s; }
 .active-box { fill: var(--flow-active-bg); stroke: var(--flow-active-stroke); }
 .workflow-diagram a:hover .flow-box { stroke: var(--flow-box-hover-stroke); fill: var(--flow-box-hover-bg); }
 .flow-name { font-size: 15px; fill: var(--ink); font-weight: 600; }
