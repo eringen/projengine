@@ -29,6 +29,7 @@
   --line: rgba(255, 255, 255, 0.11);
   --line-strong: rgba(255, 255, 255, 0.2);
   --line-subtle: rgba(255, 255, 255, 0.07);
+  --control-border: #737994;
 
   --accent: #eab308;
   --accent-hover: #ca9a06;
@@ -125,6 +126,7 @@
   --line: rgba(216, 222, 233, 0.15);
   --line-strong: rgba(216, 222, 233, 0.28);
   --line-subtle: rgba(216, 222, 233, 0.09);
+  --control-border: #9aa7bd;
 
   --accent: #88c0d0;
   --accent-hover: #81a1c1;
@@ -214,6 +216,7 @@
   --line: #d5cfb8;
   --line-strong: #b9b29a;
   --line-subtle: #e1dac4;
+  --control-border: #77735f;
 
   --accent: #1a6da8;
   --accent-hover: #14588a;
@@ -303,6 +306,7 @@
   --line: #dcdcdc;
   --line-strong: #bebdba;
   --line-subtle: #ebebea;
+  --control-border: #77767b;
 
   --accent: #1c71d8;
   --accent-hover: #155cb3;
@@ -386,10 +390,15 @@ button { cursor: pointer; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { color: var(--ink); }
 button, input, select {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--input-bg);
   color: var(--text);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 option {
   background: var(--modal-bg);
@@ -541,7 +550,7 @@ nav a.selected {
 .theme-picker select {
   font-size: 11px;
   padding: 6px 10px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--input-bg);
   color: var(--text);
@@ -621,7 +630,6 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  transition: border-color .15s;
 }
 .stat:hover { border-color: var(--accent-soft-border); background: var(--surface-hover); }
 .stat > span {
@@ -661,7 +669,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--input-bg);
   flex: 1;
@@ -679,13 +687,12 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   color: var(--text);
   outline-offset: 0;
 }
-.search input::placeholder { color: var(--muted); }
 .filters select {
   font-size: 10px;
   padding: 11px 24px 11px 10px;
   max-width: 180px;
   color: var(--text);
-  border-color: var(--line-strong);
+  border-color: var(--control-border);
   min-width: 90px;
 }
 .filter-submit { padding: 9px; }
@@ -728,7 +735,6 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  transition: box-shadow .15s, border-color .15s;
   min-width: 0;
 }
 .task-card:hover {
@@ -941,7 +947,6 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   border-radius: 12px;
   padding: 22px;
   min-width: 0;
-  transition: border-color .15s;
 }
 .project-card:hover { border-color: var(--accent-soft-border); background: var(--surface-hover); }
 .project-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
@@ -1036,7 +1041,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .detail-panel .eyebrow { margin: 0; }
 .close-button {
   font-size: 24px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   width: 32px;
   height: 32px;
   display: grid;
@@ -1122,7 +1127,6 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background .12s, border-color .12s;
 }
 .primary-button {
   background: var(--accent);
@@ -1132,18 +1136,18 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .primary-button:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .primary-button:disabled { opacity: .45; cursor: default; }
 .secondary-button {
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   background: var(--surface-elevated);
   color: var(--text);
 }
-.secondary-button:hover { background: var(--surface-hover); border-color: var(--accent-soft-border); }
+.secondary-button:hover { background: var(--surface-hover); border-color: var(--accent); }
 
 .login-panel { max-width: 430px; margin: 45px auto 100px; padding: 30px; }
 .login-panel h2 { font-size: 20px; margin: 24px 0 10px; font-weight: 550; }
 .login-panel > p { font-size: 12px; line-height: 1.8; color: var(--text-secondary); }
 .login-panel form { display: grid; gap: 12px; margin-top: 24px; }
 .login-panel label { font-size: 11px; color: var(--text-secondary); font-weight: 550; }
-.login-panel input { padding: 12px; border-color: var(--line-strong); }
+.login-panel input { padding: 12px; border-color: var(--control-border); }
 .login-panel .panel-note { font-size: 10px; margin-top: 20px; }
 .form-error, .has-error { color: var(--error-text) !important; }
 
@@ -1151,7 +1155,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .documents-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 20px; align-items: start; }
 .document-browser { padding: 17px; }
 .document-search { display: flex; gap: 7px; margin-bottom: 15px; }
-.document-search input { min-width: 0; width: 100%; padding: 10px; font-size: 11px; border-color: var(--line-strong); }
+.document-search input { min-width: 0; width: 100%; padding: 10px; font-size: 11px; border-color: var(--control-border); }
 .document-search button { padding: 8px 12px; }
 .document-list { max-height: 75vh; overflow: auto; gap: 3px; margin-right: -6px; padding-right: 6px; }
 .document-list a {
@@ -1215,7 +1219,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   resize: vertical;
   display: block;
   box-sizing: border-box;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   padding: 14px;
   background: var(--input-bg);
@@ -1249,7 +1253,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .flow-dot.ready { fill: var(--dot-ready); }
 .flow-dot.active { fill: var(--dot-active); }
 .flow-dot.done { fill: var(--dot-done); }
-.flow-box { fill: var(--flow-box-bg); stroke: var(--flow-box-stroke); stroke-width: 1.5; transition: stroke .15s; }
+.flow-box { fill: var(--flow-box-bg); stroke: var(--flow-box-stroke); stroke-width: 1.5; }
 .active-box { fill: var(--flow-active-bg); stroke: var(--flow-active-stroke); }
 .workflow-diagram a:hover .flow-box { stroke: var(--flow-box-hover-stroke); fill: var(--flow-box-hover-bg); }
 .flow-name { font-size: 15px; fill: var(--ink); font-weight: 600; }
