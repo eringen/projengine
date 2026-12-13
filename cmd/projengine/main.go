@@ -18,6 +18,8 @@ import (
 
 func main() {
 	source := flag.String("workspace", "./examples/workspace", "Markdown workspace to follow")
+	publishedRepo := flag.String("published-repo", "", "Local bare Git repository for published task views; editor still uses workspace")
+	publishedBranch := flag.String("published-branch", "main", "Branch to follow in the published repository")
 	workspaceName := flag.String("workspace-name", "Workspace", "Display name for the workspace")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	addr := flag.String("listen", "127.0.0.1:8092", "Private or loopback address")
@@ -43,7 +45,7 @@ func main() {
 	syncStatus := flag.String("sync-status-file", "", "Optional status file from the separate Git sync service")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("ProjEngine 0.1.2")
+		fmt.Println("ProjEngine 0.1.3")
 		return
 	}
 	host, err := web.ValidateAddress(*addr)
@@ -58,6 +60,12 @@ func main() {
 	defer stop()
 	watcher := workspace.NewWatcher(path)
 	watcher.SyncStatusFile = *syncStatus
+	if *publishedRepo != "" {
+		watcher.Published, err = workspace.NewPublished(ctx, *publishedRepo, *publishedBranch)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	watcher.Refresh(ctx)
 	if !watcher.Snapshot().Available {
 		log.Fatal("Workspace source is unavailable: ", strings.Join(watcher.Snapshot().Warnings, "; "))

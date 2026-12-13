@@ -26,10 +26,10 @@ type AdminPage struct {
 	GuidanceCount, RecordsCount int
 	Groups                      []DocumentGroup
 	Page
-	CSRF, ErrorMessage, Notice, Filter string
-	Authenticated, Enabled             bool
-	Documents                          []workspace.Document
-	Document                           *workspace.Document
+	CSRF, ErrorMessage, Notice, Filter    string
+	Authenticated, Enabled, PublishedView bool
+	Documents                             []workspace.Document
+	Document                              *workspace.Document
 }
 
 func adminBase() AdminPage {
@@ -52,10 +52,11 @@ func adminViews(t *template.Template, enabled bool) pubengine.ViewFuncs {
 		return component(t, "admin", p)
 	}}
 }
-func mountAdmin(e *echo.Echo, t *template.Template, docs *workspace.Documents) {
+func mountAdmin(e *echo.Echo, t *template.Template, docs *workspace.Documents, published bool) {
 	enabled := docs != nil
 	load := func(c echo.Context) (AdminPage, error) {
 		p := adminBase()
+		p.PublishedView = published
 		p.Enabled = enabled
 		p.CSRF = pubengine.CsrfToken(c)
 		p.Authenticated = enabled && pubengine.IsAdmin(c)

@@ -30,6 +30,7 @@
         {{else}}<p>Admin access has not been configured. Set the admin password and session secret files when starting the service.</p>{{end}}
       </section>
       {{else}}
+      {{if .PublishedView}}<p class="panel-note">These documents come from the working copy, including local drafts. They may lag behind the published task board while a writer is active. Retry saving when the active writer has finished.</p>{{end}}
       <div class="document-tabs" role="navigation" aria-label="Document collections">
         <a href="/admin/" {{if eq .Section "guidance"}}aria-current="page" class="is-current"{{end}}>Instructions &amp; rules <span>{{.GuidanceCount}}</span></a>
         <a href="/admin/?section=records" {{if eq .Section "records"}}aria-current="page" class="is-current"{{end}}>Agent records <span>{{.RecordsCount}}</span><small>Read-only</small></a>

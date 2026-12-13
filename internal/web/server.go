@@ -267,7 +267,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 	}
 	app := pubengine.New(pubengine.SiteConfig{Name: "ProjEngine", Addr: cfg.Addr, URL: siteURL, CookieSecure: publicOrigin != nil, DatabasePath: ":memory:", AdminPassword: password, SessionSecret: secret, AnalyticsEnabled: false}, adminViews(templates, cfg.Documents != nil), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
 		mount(a.Echo, watcher, templates)
-		mountAdmin(a.Echo, templates, cfg.Documents)
+		mountAdmin(a.Echo, templates, cfg.Documents, watcher.Published != nil)
 	}))
 	// Register before PubEngine middleware, protecting redirects and all built-in routes too.
 	app.Echo.Pre(safety(cfg.Hosts, publicOrigin))
