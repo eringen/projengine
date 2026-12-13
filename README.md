@@ -55,8 +55,9 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   (`projengine-theme`) and applied before first paint; when browser storage is
   disabled or unavailable, switching still works for the current page load and
   falls back to `Default` on reload.
-- **Optional push updates:** a Git server hook wakes a guarded sync service;
-  the open board follows changes without a reload.
+- **Optional published views:** read tasks directly from your local Git server,
+  even while agents hold the workspace lock. A separate guarded sync service
+  keeps the working checkout up to date when it is safe.
 
 ## How it works
 
@@ -67,14 +68,18 @@ flowchart LR
     G --> P[PubEngine views and Markdown]
     P --> T[TalkDOM live task board]
     T -->|explicit guidance saves| M
-    R[Local bare Git server] -->|post-receive notification| S[Guarded sync service]
+    R[Local bare Git server] -->|optional published snapshot| G
+    R -->|post-receive notification| S[Guarded sync service]
     S -->|clean fast-forward under locks| M
 ```
 
 **Files are the source of truth.** The server scans the task folders every
 second, including uncommitted local edits. A task's folder determines its
 status. Its `system` field determines its project, and `owner` records who has
-claimed it. Git task history refreshes every ten seconds.
+claimed it. Git task history refreshes every ten seconds. With
+`-published-repo`, the reader instead checks the published branch every second,
+loads tasks and history from the same immutable commit, and caches unchanged
+commits. The board then shows pushed changes, excluding uncommitted drafts.
 
 **The browser follows the files.** TalkDOM requests a server-rendered fragment
 every second and uses keyed DOM morphing to preserve the page and focused
@@ -228,11 +233,28 @@ For a workspace hosted on a **local bare Git server**, the optional
 [`deploy/`](deploy/README.md) tools install a `post-receive` notification hook
 and generate systemd user units for your actual paths and branch.
 
+To keep the board current during long-running jobs, start ProjEngine with:
+
+```sh
+./bin/projengine -workspace "$HOME/projects/workspace" \
+  -published-repo "$HOME/git/workspace.git" -published-branch main
+```
+
+The board, task details, project counts, workflow counts, and activity read the
+published branch directly. They normally update within one or two seconds of a
+push, independently of writer locks, local drafts, or checkout synchronization.
+The source label says **Published tasks**. If the source becomes unreadable,
+the last successful snapshot stays visible with an outage warning.
+
+The editor and its read-only Agent records collection still use `-workspace`.
+They include local drafts and may lag behind the published board; the editor
+explains this distinction. Saves retain both writer locks and revision checks.
+
 The separate sync service fast-forwards only a clean checkout while holding
 workspace and queue locks. It preserves local edits and diverged history.
 Notifications arriving during a sync remain queued; a five-second timer retries
-blocked updates. The board displays **Updates waiting** with an explanation
-when syncing is delayed or unavailable.
+blocked pulls. Without `-published-repo`, the board continues following local
+files and displays **Updates waiting** when checkout synchronization is delayed.
 
 This is independent of where ProjEngine's own source is hosted. Hosted services
 such as GitHub do not run this local hook; pull those workspaces through your
@@ -243,6 +265,8 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `-workspace` | `./examples/workspace` | Markdown workspace path |
+| `-published-repo` | disabled | Local bare Git source for published task views |
+| `-published-branch` | `main` | Branch in the published repository |
 | `-workspace-name` | `Workspace` | Label shown in the website |
 | `-listen` | `127.0.0.1:8092` | Explicit loopback or private address |
 | `-hosts` | `localhost,127.0.0.1` | Allowed HTTP hostnames; listen IP is also allowed |
@@ -300,7 +324,10 @@ workflow, and [CHANGELOG.md](CHANGELOG.md) for the initial feature set.
 | `/admin/raw/` | Authenticated Markdown source |
 
 The snapshot API contains task Markdown. Health checks report source
-availability; inspect `syncState` and warnings to detect delayed incoming pushes.
+availability. `source` is `workspace` or `published`; `publishedCommit` identifies
+the immutable commit behind a published view. `syncState` describes updates to
+the displayed task source. In published mode, `checkoutSyncState` separately
+reports the guarded working-copy sync, which can be busy while the board is current.
 
 ## License
 

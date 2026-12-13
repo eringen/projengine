@@ -1,7 +1,7 @@
 {
   "name": "projengine",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Browser verification for the Go ProjEngine app",
   "scripts": {
     "test:browser": "playwright test"

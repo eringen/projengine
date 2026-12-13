@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3
+
+- Follow published tasks directly from a local bare Git repository, even while
+  long-running jobs hold working-copy locks. Pin task content and activity to
+  one commit; cache unchanged commits and preserve the last view during outages.
+- Label published views and distinguish working-copy documents and sync status.
+  Existing editor locks, read-only records, and guarded pulls remain in place.
+- Cover locked-checkout pushes in browser and reader tests; wait for healthy
+  proxy fixtures before testing authentication.
+
 ## 0.1.2
 
 - Support an explicit HTTPS origin behind a private reverse proxy, including

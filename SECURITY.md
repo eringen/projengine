@@ -19,6 +19,12 @@ authentication or make public hosting safe by itself.
 
 - Task reads are confined with Go `os.Root`, reject unsafe directory shapes,
   skip symlink records, and limit files to 1 MiB and scans to 5000 tasks/32 MiB.
+- Published views read regular Git blobs from a pinned commit in an explicitly
+  configured local bare repository. Tree output, file count, blob sizes, total
+  content, and command duration are bounded; symlinks and Git replacement
+  objects cannot substitute content. The reader never writes the checkout,
+  acquires writer locks, or executes hooks. Keep the bare repository read-only
+  in the web service sandbox.
 - Admin access is disabled until distinct private password and session-secret
   files are supplied. Use mode 600; do not commit them.
 - Admin requests use session authentication, exact same-origin checks, and CSRF

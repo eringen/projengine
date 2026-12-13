@@ -69,9 +69,21 @@ systemctl --user daemon-reload
 systemctl --user enable --now projengine-sync.path projengine-sync.timer
 ```
 
-Start the web app with
-`-sync-status-file "$HOME/.local/state/projengine/sync-status.json"`.
-The service example already includes this flag. `--state-dir`, `--lock`, and
+Start the web app with these additional flags (use your actual branch):
+
+```sh
+-published-repo "$HOME/git/workspace.git" -published-branch main \
+-sync-status-file "$HOME/.local/state/projengine/sync-status.json"
+```
+
+Add them to the web service's `ExecStart`, and add the bare repository to its
+`ReadOnlyPaths` (for the example: `%h/git/workspace.git`). The web service needs
+read access to that repository, never write access. It polls the branch once per
+second and reads task blobs and activity from a pinned commit. It needs neither
+the checkout locks nor the notification hook to show a push; the hook continues
+waking the separate checkout synchronizer. Restart the web service after
+changing its unit. The service example includes only the sync-status flag by
+default, so local-only installations do not require a bare repository. `--state-dir`, `--lock`, and
 `--unit-dir` override configurator paths. Keep the application's workspace lock
 and sync service's `--lock` identical. The supplied unit names describe one
 workspace per service account; adapt names and state paths for multiple ones.
@@ -95,9 +107,15 @@ cleans, stashes, creates commits, pushes, or executes Git hooks.
 - Unexpected branch: finish that work and deliberately return to the configured branch.
 - Diverged history: reconcile it through the normal review process.
 
-The board displays the reason. Locally present task changes remain visible
-while published updates wait. A stale or missing status file also produces a
-warning. Check status without exposing credentials:
+With `-published-repo`, the board stays current throughout these conditions.
+The editor and its Agent records collection remain on the working copy and can
+lag behind; writer locks still prevent saves during active work. Uncommitted
+local task changes are not shown on the published board: commit and push them.
+The snapshot API exposes the published commit and separate `checkoutSyncState`.
+
+Without that flag, the board follows local files and displays why incoming
+updates are waiting. A stale or missing status file produces a warning in this
+local mode. Check checkout sync status without exposing credentials:
 
 ```sh
 cat ~/.local/state/projengine/sync-status.json

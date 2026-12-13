@@ -1,4 +1,6 @@
 # Example Linux user service. Adjust paths and the explicit listen address.
+# For a published board, add -published-repo %h/git/workspace.git to ExecStart
+# and add that bare repository to ReadOnlyPaths. See README.md.
 [Unit]
 Description=ProjEngine Markdown project dashboard
 After=network-online.target
