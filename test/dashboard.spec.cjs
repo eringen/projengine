@@ -171,3 +171,240 @@ test('pushed task deletions and blocked updates reach the board without reloadin
  await expect(page.locator('#connection')).toContainText('Live updates');
  expect(await page.evaluate(()=>window.keptBoard)).toBe(true);
 });
+
+test('colour themes switch cleanly, survive reloads, morphs, navigation, and editor drafts',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{document.addEventListener('securitypolicyviolation',e=>window.__csp=(window.__csp||[]).concat(e.violatedDirective));});
+ await page.goto(base);
+ const select=page.locator('#theme-select');
+ await expect(select).toBeVisible();
+ await expect(select).toHaveValue('default');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','default');
+
+ const expected={default:'dark',nord:'dark','solarized-light':'light',adwaita:'light'};
+ for(const [id,scheme] of Object.entries(expected)){
+  await select.selectOption(id);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  expect(await page.evaluate(()=>document.documentElement.style.colorScheme)).toBe(scheme);
+  expect(await page.evaluate(()=>localStorage.getItem('projengine-theme'))).toBe(id);
+ }
+
+ // Keyboard switching on the selector (typeahead works across macOS and Linux Chrome)
+ await select.focus();
+ await page.keyboard.type('s');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
+
+ // Survives reload and live morphs without losing filter value or selector focus
+ await page.reload();
+ await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
+ await expect(select).toHaveValue('solarized-light');
+ await page.getByRole('searchbox').fill('Live');
+ await select.focus();
+ await page.waitForTimeout(2200);
+ await expect(select).toBeFocused();
+ await expect(page.getByRole('searchbox')).toHaveValue('Live');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
+
+ // Survives dashboard -> admin navigation and preserves unsaved editor draft on theme switch
+ await page.locator('nav a[data-view="documents"]').click();
+ await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
+ await expect(select).toHaveValue('solarized-light');
+ await page.getByLabel('Admin password').fill(password);
+ await page.getByRole('button',{name:'Sign in →'}).click();
+ await page.locator('.document-list a').filter({hasText:'README.md'}).click();
+ const source=page.locator('#markdown-source');
+ await source.fill('# Draft preserved across theme switches\n');
+ await expect(page.locator('#draft-status')).toHaveText('Unsaved changes');
+ await select.selectOption('nord');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','nord');
+ await expect(source).toHaveValue('# Draft preserved across theme switches\n');
+ await expect(page.locator('#draft-status')).toHaveText('Unsaved changes');
+ await select.selectOption('adwaita');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','adwaita');
+ await expect(source).toHaveValue('# Draft preserved across theme switches\n');
+
+ expect(errors).toEqual([]);
+ expect(await page.evaluate(()=>window.__csp||[])).toEqual([]);
+});
+
+test('invalid and blocked localStorage fall back safely without breaking theme switching',async({context})=>{
+ // 1. Invalid stored theme falls back to default
+ const page1=await context.newPage();
+ const errors1=[];page1.on('pageerror',e=>errors1.push(e.message));
+ await page1.addInitScript(()=>{localStorage.setItem('projengine-theme','nonexistent-theme');});
+ await page1.goto(base);
+ await expect(page1.locator('html')).toHaveAttribute('data-theme','default');
+ await expect(page1.locator('#theme-select')).toHaveValue('default');
+ expect(errors1).toEqual([]);
+ await page1.close();
+
+ // 2. Throwing storage APIs do not break initial load or in-page switching
+ const page2=await context.newPage();
+ const errors2=[];page2.on('pageerror',e=>errors2.push(e.message));
+ await page2.addInitScript(()=>{
+  Storage.prototype.getItem=()=>{throw new DOMException('Blocked','SecurityError');};
+  Storage.prototype.setItem=()=>{throw new DOMException('Blocked','SecurityError');};
+ });
+ await page2.goto(base);
+ await expect(page2.locator('html')).toHaveAttribute('data-theme','default');
+ await page2.locator('#theme-select').selectOption('solarized-light');
+ await expect(page2.locator('html')).toHaveAttribute('data-theme','solarized-light');
+ expect(await page2.evaluate(()=>document.documentElement.style.colorScheme)).toBe('light');
+ expect(errors2).toEqual([]);
+ await page2.close();
+});
+
+test('saved theme applies before first paint on cold throttled dashboard and admin loads',async({context})=>{
+ const seed=await context.newPage();
+ await seed.goto(base);
+ await seed.evaluate(()=>localStorage.setItem('projengine-theme','solarized-light'));
+ await seed.close();
+
+ for(const target of [{name:'dashboard',url:base},{name:'admin',url:base+'/admin/'}]){
+  const page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const cdp=await context.newCDPSession(page);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:120,downloadThroughput:200000,uploadThroughput:200000});
+  await page.addInitScript(()=>{
+   window.__paintTrace=[];
+   const mo=new MutationObserver(()=>{
+    if(document.body && !window.__sawBody){
+     window.__sawBody=true;
+     window.__paintTrace.push({stage:'body-added',theme:document.documentElement.getAttribute('data-theme'),scheme:document.documentElement.style.colorScheme});
+     mo.disconnect();
+    }
+   });
+   mo.observe(document,{childList:true,subtree:true});
+   document.addEventListener('DOMContentLoaded',()=>{
+    window.__paintTrace.push({stage:'domcontentloaded',theme:document.documentElement.getAttribute('data-theme'),scheme:document.documentElement.style.colorScheme,bg:getComputedStyle(document.body).backgroundColor});
+   });
+   requestAnimationFrame(()=>{
+    window.__paintTrace.push({stage:'raf',theme:document.documentElement.getAttribute('data-theme'),scheme:document.documentElement.style.colorScheme,bg:document.body?getComputedStyle(document.body).backgroundColor:''});
+   });
+  });
+  await page.goto(target.url,{waitUntil:'load'});
+  await page.waitForTimeout(100);
+  const trace=await page.evaluate(()=>window.__paintTrace);
+  expect(trace.length).toBeGreaterThanOrEqual(2);
+  for(const entry of trace){
+   expect(entry.theme).toBe('solarized-light');
+   expect(entry.scheme).toBe('light');
+   if(entry.bg) expect(entry.bg).toBe('rgb(253, 246, 227)');
+  }
+  await page.screenshot({path:`test-results/cold-load-${target.name}-solarized.png`});
+  expect(errors).toEqual([]);
+  await page.close();
+ }
+});
+
+test('all four themes meet contrast targets and fit desktop and 390px mobile views',async({page})=>{
+ const themes=['default','nord','solarized-light','adwaita'];
+ const measureContrast=async()=>{
+  return page.evaluate(()=>{
+   const parse=s=>{
+    const m=s&&s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+    return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;
+   };
+   const blend=(fg,bg)=>[
+    fg[0]*fg[3]+bg[0]*(1-fg[3]),
+    fg[1]*fg[3]+bg[1]*(1-fg[3]),
+    fg[2]*fg[3]+bg[2]*(1-fg[3]),
+    1,
+   ];
+   const lum=([r,g,b])=>{
+    const f=v=>{const c=v/255;return c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4);};
+    return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b);
+   };
+   const ratio=(c1,c2)=>{const l1=lum(c1),l2=lum(c2);return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05);};
+   const effectiveBg=el=>{
+    const layers=[];
+    let cur=el;
+    while(cur && cur.nodeType===1){
+     const bg=parse(getComputedStyle(cur).backgroundColor);
+     if(bg && bg[3]>0) layers.push(bg);
+     cur=cur.parentElement;
+    }
+    const rootBg=parse(getComputedStyle(document.documentElement).backgroundColor)||[0,0,0,1];
+    let acc=[rootBg[0],rootBg[1],rootBg[2],1];
+    for(let i=layers.length-1;i>=0;i--) acc=blend(layers[i],acc);
+    return acc;
+   };
+   const check=(sel,min,prop='color',bgOverride=null)=>{
+    const el=document.querySelector(sel);
+    if(!el) return null;
+    const style=getComputedStyle(el);
+    const fg=parse(prop==='fill'?style.fill:style.color);
+    let bg=effectiveBg(el);
+    if(bgOverride){
+     const ov=document.querySelector(bgOverride);
+     const ovFill=ov&&parse(getComputedStyle(ov).fill);
+     if(ovFill) bg=ovFill[3]<1?blend(ovFill,bg):ovFill;
+    }
+    if(!fg) return null;
+    const blendedFg=fg[3]<1?blend(fg,bg):fg;
+    const r=Math.round(ratio(blendedFg,bg)*100)/100;
+    return {sel,min,ratio:r};
+   };
+   return [
+    check('h1',3.0),
+    check('.intro',4.5),
+    check('.task-card h3',4.5),
+    check('.task-card p',4.5),
+    check('.task-card-bottom',4.5),
+    check('.pill.active',4.5),
+    check('.pill.ready',4.5),
+    check('.connection',4.5),
+    check('.text-link',4.5),
+    check('.panel-note',4.5),
+    check('.flow-name',4.5,'fill','.flow-box'),
+    check('.flow-count',3.0,'fill','.flow-box'),
+    check('.flow-hint',4.5,'fill','.flow-box'),
+    check('.diagram-caption',4.5,'fill'),
+    check('.primary-button',4.5),
+    check('.secondary-button',4.5),
+   ].filter(Boolean);
+  });
+ };
+
+ const summary={};
+ for(const id of themes){
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base);
+  await page.locator('#theme-select').selectOption(id);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  const overviewChecks=await measureContrast();
+  for(const item of overviewChecks) expect(item.ratio,`${id} overview ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  await page.screenshot({path:`test-results/theme-${id}-overview-desktop.png`});
+
+  await page.locator('nav a[data-view="workflow"]').click();
+  await expect(page.getByRole('img',{name:'Workspace task workflow'})).toBeVisible();
+  const workflowChecks=await measureContrast();
+  for(const item of workflowChecks) expect(item.ratio,`${id} workflow ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  await page.screenshot({path:`test-results/theme-${id}-workflow-desktop.png`});
+
+  // Narrow 390px mobile checks (no horizontal overflow, unclipped selector)
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/?view=board');
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const box=await page.locator('#theme-select').boundingBox();
+  expect(box && box.x>=0 && box.x+box.width<=390 && box.width>=60 && box.height>=20).toBe(true);
+  await page.screenshot({path:`test-results/theme-${id}-board-mobile.png`});
+
+  // Admin login page check at 390px
+  await page.goto(base+'/admin/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const adminBox=await page.locator('#theme-select').boundingBox();
+  expect(adminBox && adminBox.x>=0 && adminBox.x+adminBox.width<=390).toBe(true);
+  const adminChecks=await measureContrast();
+  for(const item of adminChecks) expect(item.ratio,`${id} admin ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  if(id==='default'||id==='solarized-light'){
+   await page.screenshot({path:`test-results/theme-${id}-admin-mobile.png`});
+  }
+  summary[id]={overview:overviewChecks,workflow:workflowChecks,admin:adminChecks};
+ }
+ console.log('THEME_CONTRAST_SUMMARY',JSON.stringify(summary));
+});

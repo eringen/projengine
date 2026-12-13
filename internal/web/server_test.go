@@ -118,7 +118,7 @@ Working
 	if !ready {
 		t.Fatal("server did not start")
 	}
-	for _, path := range []string{"/?task=safe", "/api/view/?view=board", "/api/snapshot/", "/public/talkdom.js", "/public/app.js", "/public/style.css"} {
+	for _, path := range []string{"/?task=safe", "/admin/", "/api/view/?view=board", "/api/snapshot/", "/public/talkdom.js", "/public/theme.js", "/public/app.js", "/public/style.css"} {
 		resp, err := client.Get("http://" + addr + path)
 		if err != nil {
 			t.Fatal(err)
@@ -130,6 +130,22 @@ Working
 		}
 		if resp.Header.Get("Cache-Control") != "no-store" || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self' 'unsafe-inline'") {
 			t.Fatal("security headers overridden")
+		}
+		if path == "/public/theme.js" && !strings.Contains(resp.Header.Get("Content-Type"), "text/javascript") {
+			t.Fatalf("theme.js content-type: %q", resp.Header.Get("Content-Type"))
+		}
+		if path == "/?task=safe" || path == "/admin/" {
+			html := string(body)
+			themeIdx := strings.Index(html, `<script src="/public/theme.js"></script>`)
+			cssIdx := strings.Index(html, `<link rel="stylesheet" href="/public/style.css">`)
+			if themeIdx < 0 || cssIdx < 0 || themeIdx > cssIdx {
+				t.Fatalf("%s must load synchronous /public/theme.js before style.css", path)
+			}
+			for _, id := range []string{`value="default"`, `value="nord"`, `value="solarized-light"`, `value="adwaita"`} {
+				if !strings.Contains(html, id) {
+					t.Fatalf("%s missing theme option %s", path, id)
+				}
+			}
 		}
 		if path == "/?task=safe" {
 			html := string(body)
