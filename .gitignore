@@ -1,0 +1,13 @@
+/bin/
+/data/
+.env
+.env.*
+!.env.example
+.DS_Store
+/node_modules/
+/test-results/
+
+__pycache__/
+*.pyc
+.projengine.lock
+playwright-report/
