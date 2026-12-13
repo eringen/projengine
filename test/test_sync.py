@@ -76,6 +76,16 @@ class SyncTest(unittest.TestCase):
                 self.assertTrue((self.checkout / "task.md").exists())
         self.assertEqual(self.sync(), "current")
 
+    def test_existing_queue_lock_is_respected(self):
+        self.publish()
+        queue = self.root / "existing-queue.lock"
+        with queue.open("w") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertEqual(syncer.sync(self.checkout, self.origin, self.lock, queue_lock=queue), "busy")
+            self.assertTrue((self.checkout / "task.md").exists())
+        self.assertEqual(syncer.sync(self.checkout, self.origin, self.lock, queue_lock=queue), "current")
+        self.assertFalse((self.checkout / ".projengine.lock").exists())
+
     def test_unexpected_branch_and_divergence_are_preserved(self):
         self.publish()
         git(self.checkout, "checkout", "-q", "-b", "editing")
@@ -130,11 +140,14 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(syncer.sync(self.checkout, self.origin, self.lock, "trunk"), "current")
         self.assertFalse((self.checkout / "task.md").exists())
         units, state = self.root / "user units", self.root / "private state"
+        queue = self.root / "existing-queue.lock"
+        queue.touch()
         command = ["python3", str(ROOT / "deploy/configure-sync.py"), "--checkout", str(self.checkout),
-            "--origin", str(self.origin), "--branch", "trunk", "--unit-dir", str(units), "--state-dir", str(state)]
+            "--origin", str(self.origin), "--branch", "trunk", "--unit-dir", str(units), "--state-dir", str(state), "--queue-lock", str(queue)]
         subprocess.run(command, check=True, capture_output=True)
         self.assertEqual(git(self.origin, "config", "projengine.branch"), "trunk")
         self.assertIn('"trunk"', (units / "projengine-sync.service").read_text())
+        self.assertIn('"--queue-lock" "' + str(queue) + '"', (units / "projengine-sync.service").read_text())
         self.assertIn('PathExists=' + str(state / "sync-request"), (units / "projengine-sync.path").read_text())
         hook = self.origin / "hooks/post-receive"
         hook.write_text("#!/bin/sh\n# custom hook\n")

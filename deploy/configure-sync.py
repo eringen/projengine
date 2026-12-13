@@ -21,9 +21,13 @@ def quote(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
 
 
-def configure(checkout, origin, state, lock, units, branch="main"):
+def configure(checkout, origin, state, lock, units, branch="main", queue_lock=None):
     for path in (checkout, origin, state, lock, units, HERE):
         quote(path)
+    if queue_lock is not None:
+        quote(queue_lock)
+        if queue_lock == lock or queue_lock.is_symlink() or not queue_lock.is_file():
+            raise ValueError("Queue lock must be an existing regular file distinct from the workspace lock")
     git(origin, "check-ref-format", "--branch", branch)
     if git(origin, "rev-parse", "--is-bare-repository") != "true":
         raise ValueError("Origin must be a local bare Git repository")
@@ -52,6 +56,8 @@ def configure(checkout, origin, state, lock, units, branch="main"):
     git(origin, "config", "projengine.branch", branch)
     command = [sys.executable, HERE / "sync-workspace.py", "--checkout", checkout,
         "--origin", origin, "--lock", lock, "--status", status, "--request", request, "--branch", branch]
+    if queue_lock is not None:
+        command += ["--queue-lock", queue_lock]
     git_bin = Path(shutil.which("git")).parent
     service = f'''[Unit]
 Description=Sync published Markdown workspace changes
@@ -66,7 +72,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths={quote(checkout)} {quote(state)} {quote(lock)}
+ReadWritePaths={quote(checkout)} {quote(state)} {quote(lock)}{(" " + quote(queue_lock)) if queue_lock is not None else ""}
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
@@ -109,10 +115,11 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/projengine")
     parser.add_argument("--lock", type=Path)
     parser.add_argument("--unit-dir", type=Path, default=Path.home() / ".config/systemd/user")
+    parser.add_argument("--queue-lock", type=Path)
     args = parser.parse_args()
     lock = args.lock or args.state_dir / "workspace.lock"
     try:
-        configure(args.checkout.resolve(), args.origin.resolve(), args.state_dir.resolve(), lock.resolve(), args.unit_dir.resolve(), args.branch)
+        configure(args.checkout.resolve(), args.origin.resolve(), args.state_dir.resolve(), lock.resolve(), args.unit_dir.resolve(), args.branch, args.queue_lock.resolve() if args.queue_lock else None)
     except (OSError, ValueError, subprocess.CalledProcessError):
         parser.exit(1, "Configuration refused. Check repository paths, local origin, branch, and existing hooks; no existing hook is replaced.\n")
     print(f"Prepared hook and units in {args.unit_dir}. Review them, then run:")

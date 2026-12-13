@@ -29,7 +29,7 @@ def lock(path):
         os.close(fd)
 
 
-def sync(checkout, origin, workspace_lock, branch="main"):
+def sync(checkout, origin, workspace_lock, branch="main", queue_lock=None):
     git(origin, "check-ref-format", "--branch", branch)
     if git(origin, "rev-parse", "--is-bare-repository").stdout.strip() != "true":
         return "error"
@@ -45,7 +45,7 @@ def sync(checkout, origin, workspace_lock, branch="main"):
     with ExitStack() as locks:
         try:
             locks.enter_context(lock(workspace_lock))
-            locks.enter_context(lock(checkout / ".projengine.lock"))
+            locks.enter_context(lock(queue_lock or checkout / ".projengine.lock"))
         except BlockingIOError:
             return "busy"
         if git(checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() != branch:
@@ -82,13 +82,13 @@ def save_status(path, state):
             os.unlink(name)
 
 
-def run_once(checkout, origin, workspace_lock, status, request=None, branch="main"):
+def run_once(checkout, origin, workspace_lock, status, request=None, branch="main", queue_lock=None):
     # Consume before reading Git. A push during this run leaves a new marker;
     # systemd PathExists sees it after exit and immediately starts another run.
     if request is not None:
         request.unlink(missing_ok=True)
     try:
-        state = sync(checkout.resolve(), origin.resolve(), workspace_lock, branch)
+        state = sync(checkout.resolve(), origin.resolve(), workspace_lock, branch, queue_lock)
     except (OSError, subprocess.SubprocessError):
         # Never copy Git output, file contents, or environment data to the board.
         state = "error"
@@ -103,8 +103,9 @@ def main():
     parser.add_argument("--status", required=True, type=Path)
     parser.add_argument("--request", type=Path)
     parser.add_argument("--branch", default="main")
+    parser.add_argument("--queue-lock", type=Path)
     args = parser.parse_args()
-    run_once(args.checkout, args.origin, args.lock, args.status, args.request, args.branch)
+    run_once(args.checkout, args.origin, args.lock, args.status, args.request, args.branch, args.queue_lock)
 
 
 if __name__ == "__main__":
