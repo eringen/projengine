@@ -95,13 +95,20 @@ func verifyAdminAuthenticationAndSaving(t *testing.T, proxied bool) {
 	}()
 	jar, _ := cookiejar.New(nil)
 	client.Jar = jar
+	ready := false
 	for i := 0; i < 100; i++ {
 		resp, err := client.Get(base + "/healthz/")
 		if err == nil {
 			resp.Body.Close()
-			break
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("admin fixture did not become healthy")
 	}
 	read := func(resp *http.Response) string { b, _ := io.ReadAll(resp.Body); resp.Body.Close(); return string(b) }
 	resp, err := client.Get(base + "/admin/?file=README.md")
