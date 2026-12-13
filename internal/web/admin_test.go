@@ -25,16 +25,17 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 		os.MkdirAll(filepath.Join(dir, "tasks", state), 0700)
 	}
 	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Original\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "TEAM_RULES.md"), []byte("# Team rules\n"), 0644)
 	os.MkdirAll(filepath.Join(dir, "history"), 0700)
 	os.WriteFile(filepath.Join(dir, "history", "record.md"), []byte("# Agent record\n"), 0644)
-	for _, args := range [][]string{{"init", "-q"}, {"add", "README.md", "history"}} {
+	for _, args := range [][]string{{"init", "-q"}, {"add", "README.md", "TEAM_RULES.md", "history"}} {
 		if err := exec.Command("git", append([]string{"-C", dir}, args...)...).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w := workspace.NewWatcher(dir)
 	w.Refresh(context.Background())
-	docs := &workspace.Documents{Workspace: dir, BackupDir: t.TempDir(), LockFile: filepath.Join(t.TempDir(), "workspace.lock")}
+	docs := &workspace.Documents{Workspace: dir, BackupDir: t.TempDir(), LockFile: filepath.Join(t.TempDir(), "workspace.lock"), ExtraGuidance: []string{"TEAM_RULES.md"}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +103,11 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 	}
 	if strings.Contains(body, "history/record.md") {
 		t.Fatal("agent record leaked into default editing list")
+	}
+	resp, _ = client.Get(base + "/admin/?file=TEAM_RULES.md")
+	body = read(resp)
+	if !strings.Contains(body, `id="editor"`) || !strings.Contains(body, "# Team rules") {
+		t.Fatal("additional guidance did not open in editor")
 	}
 	resp, _ = client.Get(base + "/admin/?section=records")
 	body = read(resp)

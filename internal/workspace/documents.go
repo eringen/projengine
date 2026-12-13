@@ -38,7 +38,10 @@ type Document struct {
 	Revision                string
 }
 
-type Documents struct{ Workspace, BackupDir, LockFile string }
+type Documents struct {
+	Workspace, BackupDir, LockFile, QueueLockFile string
+	ExtraGuidance                                 []string
+}
 
 func safeMarkdown(name string) bool {
 	if name == "" || strings.ContainsAny(name, "\\\x00\r\n") || path.IsAbs(name) || path.Clean(name) != name || !strings.HasSuffix(name, ".md") {
@@ -99,7 +102,7 @@ func (d *Documents) List(ctx context.Context) ([]Document, error) {
 		if err != nil {
 			continue
 		}
-		doc := DescribeDocument(name)
+		doc := d.Describe(name)
 		doc.Size = info.Size()
 		doc.Modified = info.ModTime()
 		docs = append(docs, doc)
@@ -190,7 +193,7 @@ func (d *Documents) Save(ctx context.Context, name, expected, content string) (D
 	if !safeMarkdown(name) {
 		return Document{}, ErrDocument
 	}
-	if !DescribeDocument(name).Editable {
+	if !d.Describe(name).Editable {
 		return Document{}, ErrReadOnly
 	}
 	if err := validateContent(content); err != nil {
@@ -201,7 +204,11 @@ func (d *Documents) Save(ctx context.Context, name, expected, content string) (D
 		return Document{}, err
 	}
 	defer releaseLock(lock)
-	queue, err := acquireLock(filepath.Join(d.Workspace, ".projengine.lock"))
+	queuePath := d.QueueLockFile
+	if queuePath == "" {
+		queuePath = filepath.Join(d.Workspace, ".projengine.lock")
+	}
+	queue, err := acquireLock(queuePath)
 	if err != nil {
 		return Document{}, err
 	}

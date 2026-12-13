@@ -30,10 +30,19 @@ func main() {
 	sessionFile := flag.String("session-secret-file", "", "Private session signing secret file")
 	backupDir := flag.String("backup-dir", filepath.Join(userHome, ".local/state/projengine/backups"), "Private backup directory outside Workspace")
 	workspaceLock := flag.String("workspace-lock", filepath.Join(userHome, ".local/state/projengine/workspace.lock"), "Shared workspace lock")
+	queueLock := flag.String("queue-lock", "", "Existing queue lock path; defaults to <workspace>/.projengine.lock")
+	var extraGuidance []string
+	flag.Func("extra-guidance", "Additional top-level guidance .md file; repeat for multiple files", func(name string) error {
+		if err := workspace.ValidateGuidanceFile(name); err != nil {
+			return err
+		}
+		extraGuidance = append(extraGuidance, name)
+		return nil
+	})
 	syncStatus := flag.String("sync-status-file", "", "Optional status file from the separate Git sync service")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("ProjEngine 0.1.0")
+		fmt.Println("ProjEngine 0.1.1")
 		return
 	}
 	host, err := web.ValidateAddress(*addr)
@@ -82,7 +91,7 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		cfg.Documents = &workspace.Documents{Workspace: path, BackupDir: backup, LockFile: *workspaceLock}
+		cfg.Documents = &workspace.Documents{Workspace: path, BackupDir: backup, LockFile: *workspaceLock, QueueLockFile: *queueLock, ExtraGuidance: extraGuidance}
 	}
 	app, err := web.New(cfg, watcher)
 	if err != nil {

@@ -1,9 +1,36 @@
 package workspace
 
 import (
+	"errors"
 	"path"
 	"strings"
 )
+
+// Additional guidance is an explicit top-level file, never a record subtree.
+func ValidateGuidanceFile(name string) error {
+	if !safeMarkdown(name) || path.Base(name) != name {
+		return errors.New("extra guidance must be a top-level .md filename")
+	}
+	return nil
+}
+
+func (d *Documents) Describe(name string) Document {
+	doc := DescribeDocument(name)
+	if doc.Editable || d == nil {
+		return doc
+	}
+	for _, extra := range d.ExtraGuidance {
+		if extra == name && ValidateGuidanceFile(extra) == nil {
+			doc.Editable = true
+			doc.Section = GuidanceSection
+			doc.Group = "Workspace guidance"
+			doc.Summary = "Additional workspace guidance."
+			doc.order = 20
+			break
+		}
+	}
+	return doc
+}
 
 const (
 	GuidanceSection = "guidance"

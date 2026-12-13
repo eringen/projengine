@@ -130,7 +130,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, docs *workspace.Documents) {
 			p.Authenticated = enabled && pubengine.IsAdmin(c)
 			p.CSRF = pubengine.CsrfToken(c)
 			p.ErrorMessage = message
-			doc := workspace.DescribeDocument(c.FormValue("file"))
+			doc := docs.Describe(c.FormValue("file"))
 			doc.Content = c.FormValue("content")
 			doc.Revision = c.FormValue("revision")
 			if !doc.Editable && p.Authenticated {

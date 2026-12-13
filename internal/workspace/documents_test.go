@@ -142,3 +142,43 @@ func TestGuidanceIncludesOnlyCanonicalInputsAndRules(t *testing.T) {
 		}
 	}
 }
+
+func TestAdditionalGuidanceAndExistingQueueLock(t *testing.T) {
+	d := editorFixture(t)
+	ctx := context.Background()
+	name := "TEAM_RULES.md"
+	os.WriteFile(filepath.Join(d.Workspace, name), []byte("# Team rules\n"), 0644)
+	if err := exec.Command("git", "-C", d.Workspace, "add", name).Run(); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := d.Read(ctx, name)
+	if err != nil || doc.Editable {
+		t.Fatal("unknown guidance was editable by default")
+	}
+	d.ExtraGuidance = []string{name, "tasks/active/test.md"}
+	d.QueueLockFile = filepath.Join(t.TempDir(), "existing.lock")
+	doc, err = d.Read(ctx, name)
+	if err != nil || !doc.Editable || d.Describe("tasks/active/test.md").Editable {
+		t.Fatal("guidance policy incorrect")
+	}
+	lock, err := acquireLock(d.QueueLockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Save(ctx, name, doc.Revision, "# Edited rules\n")
+	releaseLock(lock)
+	if !errors.Is(err, ErrBusy) {
+		t.Fatal("existing queue lock ignored")
+	}
+	if _, err = d.Save(ctx, name, doc.Revision, "# Edited rules\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(d.Workspace, ".projengine.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected default queue lock")
+	}
+	for _, invalid := range []string{"../rules.md", "tasks/active/test.md", "/rules.md", "rules.txt", ".git/rules.md"} {
+		if ValidateGuidanceFile(invalid) == nil {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+}
