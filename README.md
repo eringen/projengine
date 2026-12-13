@@ -49,6 +49,12 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   private backups, and stale-draft protection.
 - **Read-only records:** tasks, handoffs, history, and system notes stay separate
   from editable instructions.
+- **Selectable colour themes:** switch between `Default` (dark/gold), `Nord`,
+  `Solarized Light`, and `Adwaita` from the top bar on dashboard and admin
+  pages. The chosen theme is stored per browser in `localStorage`
+  (`projengine-theme`) and applied before first paint; when browser storage is
+  disabled or unavailable, switching still works for the current page load and
+  falls back to `Default` on reload.
 - **Optional push updates:** a Git server hook wakes a guarded sync service;
   the open board follows changes without a reload.
 

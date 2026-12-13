@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add four selectable colour themes (`Default`, `Nord`, `Solarized Light`, and
+  `Adwaita`) adapted from Nanolytica, with per-browser `localStorage`
+  persistence (`projengine-theme`) and synchronous pre-paint restoration.
+
 ## 0.1.1
 
 - Reuse an existing workspace's queue lock in the editor and sync service.
