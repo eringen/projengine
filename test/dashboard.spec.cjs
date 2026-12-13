@@ -347,6 +347,29 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
     const r=Math.round(ratio(blendedFg,bg)*100)/100;
     return {sel,min,ratio:r};
    };
+   const checkPlaceholder=(sel,min)=>{
+    const el=document.querySelector(sel);
+    if(!el) return null;
+    const ps=getComputedStyle(el,'::placeholder');
+    const fg=parse(ps.color);
+    if(!fg) return null;
+    const op=parseFloat(ps.opacity);
+    const alpha=(isNaN(op)?1:op)*fg[3];
+    const bg=effectiveBg(el);
+    const blendedFg=alpha<1?blend([fg[0],fg[1],fg[2],alpha],bg):fg;
+    const r=Math.round(ratio(blendedFg,bg)*100)/100;
+    return {sel:sel+'::placeholder',min,ratio:r};
+   };
+   const checkBoundary=(sel,min)=>{
+    const el=document.querySelector(sel);
+    if(!el || !el.parentElement) return null;
+    const bc=parse(getComputedStyle(el).borderTopColor);
+    if(!bc || bc[3]===0) return null;
+    const parentBg=effectiveBg(el.parentElement);
+    const blended=bc[3]<1?blend(bc,parentBg):bc;
+    const r=Math.round(ratio(blended,parentBg)*100)/100;
+    return {sel:sel+'[border]',min,ratio:r};
+   };
    return [
     check('h1',3.0),
     check('.intro',4.5),
@@ -364,6 +387,15 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
     check('.diagram-caption',4.5,'fill'),
     check('.primary-button',4.5),
     check('.secondary-button',4.5),
+    checkPlaceholder('.search input',4.5),
+    checkPlaceholder('#document-query',4.5),
+    checkBoundary('#theme-select',3.0),
+    checkBoundary('.search',3.0),
+    checkBoundary('.filters select',3.0),
+    checkBoundary('#admin-password',3.0),
+    checkBoundary('#document-query',3.0),
+    checkBoundary('#markdown-source',3.0),
+    checkBoundary('.secondary-button',3.0),
    ].filter(Boolean);
   });
  };
@@ -393,9 +425,10 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
   expect(box && box.x>=0 && box.x+box.width<=390 && box.width>=60 && box.height>=20).toBe(true);
   await page.screenshot({path:`test-results/theme-${id}-board-mobile.png`});
 
-  // Admin login page check at 390px
+  // Admin login page check at 390px (blur autofocused password field to test unfocused boundary)
   await page.goto(base+'/admin/');
   await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  await page.evaluate(()=>{if(document.activeElement) document.activeElement.blur();});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const adminBox=await page.locator('#theme-select').boundingBox();
   expect(adminBox && adminBox.x>=0 && adminBox.x+adminBox.width<=390).toBe(true);
@@ -405,6 +438,55 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
    await page.screenshot({path:`test-results/theme-${id}-admin-mobile.png`});
   }
   summary[id]={overview:overviewChecks,workflow:workflowChecks,admin:adminChecks};
+ }
+
+ // Authenticated admin editor checks (search placeholder + textarea/button boundaries across all 4 themes)
+ await page.setViewportSize({width:1440,height:1000});
+ await page.goto(base+'/admin/');
+ await page.getByLabel('Admin password').fill(password);
+ await page.getByRole('button',{name:'Sign in →'}).click();
+ await page.locator('.document-list a').filter({hasText:'README.md'}).click();
+ await expect(page.locator('#markdown-source')).toBeVisible();
+ for(const id of themes){
+  await page.locator('#theme-select').selectOption(id);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  const editorChecks=await measureContrast();
+  for(const item of editorChecks) expect(item.ratio,`${id} editor ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  summary[id].editor=editorChecks;
+  if(id==='nord'){
+   await page.setViewportSize({width:390,height:844});
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   await page.screenshot({path:'test-results/theme-nord-editor-mobile.png'});
+   await page.setViewportSize({width:1440,height:1000});
+  }
+ }
+
+ // Theme-switch frame contrast check: no mixed-theme low-contrast frames on primary buttons
+ await page.goto(base+'/admin/');
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();
+ await expect(page.getByLabel('Admin password')).toBeVisible();
+ for(const [from,to] of [['default','adwaita'],['adwaita','default'],['nord','solarized-light']]){
+  await page.locator('#theme-select').selectOption(from);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',from);
+  const frames=await page.evaluate(async next=>{
+   const parse=s=>{const m=s&&s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;};
+   const lum=([r,g,b])=>{const f=v=>{const c=v/255;return c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4);};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b);};
+   const ratio=(c1,c2)=>{const l1=lum(c1),l2=lum(c2);return Math.round(((Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05))*100)/100;};
+   const btn=document.querySelector('.primary-button');
+   const sample=()=>{const st=getComputedStyle(btn);return ratio(parse(st.color),parse(st.backgroundColor));};
+   const sel=document.querySelector('#theme-select');
+   sel.value=next;
+   sel.dispatchEvent(new Event('change',{bubbles:true}));
+   const out=[sample()];
+   await new Promise(r=>requestAnimationFrame(()=>r()));
+   out.push(sample());
+   for(const ms of [25,70,150]){
+    await new Promise(r=>setTimeout(r,ms));
+    out.push(sample());
+   }
+   return out;
+  },to);
+  for(const r of frames) expect(r,`${from}->${to} button frame contrast`).toBeGreaterThanOrEqual(4.5);
  }
  console.log('THEME_CONTRAST_SUMMARY',JSON.stringify(summary));
 });
