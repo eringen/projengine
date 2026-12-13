@@ -290,9 +290,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, t *template.Template) {
 		})
 	}
 	assetFS, _ := fs.Sub(files, "assets")
-	for _, name := range []string{"style.css", "app.js", "editor.js", "favicon.svg"} {
+	for _, name := range []string{"style.css", "theme.js", "app.js", "editor.js", "favicon.svg"} {
 		body, _ := fs.ReadFile(assetFS, name)
-		kind := map[string]string{"style.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "editor.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml"}[name]
+		kind := map[string]string{"style.css": "text/css; charset=utf-8", "theme.js": "text/javascript; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "editor.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml"}[name]
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
 		}
@@ -304,7 +304,7 @@ func safety(hosts []string) echo.MiddlewareFunc {
 	for _, h := range hosts {
 		allowed[strings.ToLower(h)] = true
 	}
-	paths := map[string]bool{"/": true, "/api/view/": true, "/api/snapshot/": true, "/healthz/": true, "/public/talkdom.js": true, "/public/app.js": true, "/public/style.css": true, "/public/favicon.svg": true, "/public/editor.js": true, "/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true, "/admin/save/": true, "/admin/preview/": true}
+	paths := map[string]bool{"/": true, "/api/view/": true, "/api/snapshot/": true, "/healthz/": true, "/public/talkdom.js": true, "/public/theme.js": true, "/public/app.js": true, "/public/style.css": true, "/public/favicon.svg": true, "/public/editor.js": true, "/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true, "/admin/save/": true, "/admin/preview/": true}
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			c.Response().Before(func() {
