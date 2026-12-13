@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,57 @@ import (
 	"github.com/labstack/echo/v4"
 	"net/http/httptest"
 )
+
+func TestProxyOriginGuard(t *testing.T) {
+	public, err := validatePublicOrigin("https://dashboard.test/", []string{"localhost", "dashboard.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, host, origin, remote, method, path string
+		configured                               bool
+		want                                     int
+	}{
+		{"https proxy form", "dashboard.test", "https://dashboard.test", "192.168.1.2:1234", "POST", "/admin/save/", true, 200},
+		{"wrong scheme", "dashboard.test", "http://dashboard.test", "192.168.1.2:1234", "POST", "/admin/save/", true, 403},
+		{"wrong host", "dashboard.test", "https://evil.test", "192.168.1.2:1234", "POST", "/admin/save/", true, 403},
+		{"wrong port", "dashboard.test", "https://dashboard.test:444", "192.168.1.2:1234", "POST", "/admin/save/", true, 403},
+		{"missing origin", "dashboard.test", "", "192.168.1.2:1234", "POST", "/admin/save/", true, 403},
+		{"untrusted forwarded scheme", "dashboard.test", "https://dashboard.test", "192.168.1.2:1234", "POST", "/admin/save/", false, 403},
+		{"direct http still works", "dashboard.test", "http://dashboard.test", "192.168.1.2:1234", "POST", "/admin/save/", false, 200},
+		{"public peer rejected", "dashboard.test", "https://dashboard.test", "203.0.113.8:1234", "POST", "/admin/save/", true, 403},
+		{"unknown host rejected", "evil.test", "https://evil.test", "192.168.1.2:1234", "GET", "/", true, 403},
+		{"local dashboard", "localhost:8092", "", "127.0.0.1:1234", "GET", "/", true, 200},
+		{"local admin redirects", "localhost:8092", "", "127.0.0.1:1234", "GET", "/admin/?file=README.md", true, 302},
+		{"local admin write rejected", "localhost:8092", "http://localhost:8092", "127.0.0.1:1234", "POST", "/admin/save/", true, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			r := httptest.NewRequest(tc.method, "http://"+tc.host+tc.path, nil)
+			r.RemoteAddr = tc.remote
+			r.Header.Set("Origin", tc.origin)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set("X-Forwarded-For", "127.0.0.1")
+			rec := httptest.NewRecorder()
+			var configured *url.URL
+			if tc.configured {
+				configured = public
+			}
+			err := safety([]string{"localhost", "dashboard.test"}, configured)(func(c echo.Context) error { return c.String(200, "ok") })(e.NewContext(r, rec))
+			if err != nil || rec.Code != tc.want {
+				t.Fatalf("got %d, %v; want %d", rec.Code, err, tc.want)
+			}
+			if tc.want == 302 && rec.Header().Get("Location") != "https://dashboard.test/admin/?file=README.md" {
+				t.Fatal("canonical redirect lost the document path")
+			}
+		})
+	}
+	for _, invalid := range []string{"http://dashboard.test", "https://evil.test", "https://user:pass@dashboard.test", "https://dashboard.test/path", "https://dashboard.test?key=value", "https://dashboard.test?", "https://dashboard.test#fragment", "https://dashboard.test#", "https:///missing", "//dashboard.test"} {
+		if _, err := validatePublicOrigin(invalid, []string{"dashboard.test"}); err == nil {
+			t.Errorf("accepted invalid public origin %q", invalid)
+		}
+	}
+}
 
 func TestNetworkGuard(t *testing.T) {
 	cases := []struct {
@@ -37,7 +89,7 @@ func TestNetworkGuard(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", "127.0.0.1")
 			rec := httptest.NewRecorder()
 			c := e.NewContext(r, rec)
-			err := safety([]string{"localhost", "dashboard.test"})(func(c echo.Context) error { return c.String(200, "ok") })(c)
+			err := safety([]string{"localhost", "dashboard.test"}, nil)(func(c echo.Context) error { return c.String(200, "ok") })(c)
 			if err != nil || rec.Code != tc.want {
 				t.Fatalf("got %d, %v; want %d", rec.Code, err, tc.want)
 			}

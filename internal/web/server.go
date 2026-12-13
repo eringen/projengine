@@ -31,6 +31,7 @@ type Config struct {
 	WorkspaceName                string
 	Addr                         string
 	Hosts                        []string
+	PublicOrigin                 string
 	AdminPassword, SessionSecret string
 	Documents                    *workspace.Documents
 }
@@ -186,6 +187,10 @@ func data(s workspace.Snapshot, q url.Values) Page {
 }
 
 func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
+	publicOrigin, err := validatePublicOrigin(cfg.PublicOrigin, cfg.Hosts)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(cfg.WorkspaceName) == "" {
 		cfg.WorkspaceName = "Workspace"
 	}
@@ -256,12 +261,16 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 		password = cfg.AdminPassword
 		secret = cfg.SessionSecret
 	}
-	app := pubengine.New(pubengine.SiteConfig{Name: "ProjEngine", Addr: cfg.Addr, URL: "http://" + cfg.Addr, DatabasePath: ":memory:", AdminPassword: password, SessionSecret: secret, AnalyticsEnabled: false}, adminViews(templates, cfg.Documents != nil), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
+	siteURL := "http://" + cfg.Addr
+	if publicOrigin != nil {
+		siteURL = publicOrigin.String()
+	}
+	app := pubengine.New(pubengine.SiteConfig{Name: "ProjEngine", Addr: cfg.Addr, URL: siteURL, CookieSecure: publicOrigin != nil, DatabasePath: ":memory:", AdminPassword: password, SessionSecret: secret, AnalyticsEnabled: false}, adminViews(templates, cfg.Documents != nil), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
 		mount(a.Echo, watcher, templates)
 		mountAdmin(a.Echo, templates, cfg.Documents)
 	}))
 	// Register before PubEngine middleware, protecting redirects and all built-in routes too.
-	app.Echo.Pre(safety(cfg.Hosts))
+	app.Echo.Pre(safety(cfg.Hosts, publicOrigin))
 	return app, nil
 }
 
@@ -299,7 +308,26 @@ func mount(e *echo.Echo, w *workspace.Watcher, t *template.Template) {
 	}
 }
 
-func safety(hosts []string) echo.MiddlewareFunc {
+// PublicOrigin is an explicit HTTPS endpoint, not a value inferred from headers.
+func validatePublicOrigin(value string, hosts []string) (*url.URL, error) {
+	if value == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(value, "#") {
+		return nil, fmt.Errorf("public origin must be an HTTPS origin without credentials, path, query, or fragment")
+	}
+	for _, host := range hosts {
+		if strings.EqualFold(host, u.Hostname()) {
+			u.Host = strings.ToLower(u.Host)
+			u.Path = ""
+			return u, nil
+		}
+	}
+	return nil, fmt.Errorf("public origin hostname must also be included in allowed hosts")
+}
+
+func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 	allowed := map[string]bool{}
 	for _, h := range hosts {
 		allowed[strings.ToLower(h)] = true
@@ -333,11 +361,20 @@ func safety(hosts []string) echo.MiddlewareFunc {
 				return c.String(404, "Not found")
 			}
 			writePath := map[string]bool{"/admin/login/": true, "/admin/logout/": true, "/admin/save/": true, "/admin/preview/": true}[c.Request().URL.Path]
+			if publicOrigin != nil && strings.HasPrefix(c.Request().URL.Path, "/admin/") && c.Request().Host != publicOrigin.Host {
+				if !writePath && (c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead) {
+					return c.Redirect(http.StatusFound, publicOrigin.String()+c.Request().URL.RequestURI())
+				}
+				return c.String(403, "Use the configured admin origin")
+			}
 			if c.Request().Method == http.MethodPost && writePath {
 				origin, err := url.Parse(c.Request().Header.Get("Origin"))
 				scheme := "http"
 				if c.Request().TLS != nil {
 					scheme = "https"
+				}
+				if publicOrigin != nil {
+					scheme = publicOrigin.Scheme
 				}
 				if err != nil || origin.Host != c.Request().Host || origin.Scheme != scheme || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 					return c.String(403, "Same-origin form submission required")

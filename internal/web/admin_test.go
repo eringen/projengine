@@ -3,10 +3,13 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,6 +23,15 @@ import (
 )
 
 func TestAdminAuthenticationAndSaving(t *testing.T) {
+	for _, proxied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("proxy=%t", proxied), func(t *testing.T) {
+			verifyAdminAuthenticationAndSaving(t, proxied)
+		})
+	}
+}
+
+func verifyAdminAuthenticationAndSaving(t *testing.T, proxied bool) {
+
 	dir := t.TempDir()
 	for _, state := range workspace.States {
 		os.MkdirAll(filepath.Join(dir, "tasks", state), 0700)
@@ -42,7 +54,33 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 	}
 	addr := listener.Addr().String()
 	listener.Close()
-	app, err := New(Config{Addr: addr, Hosts: []string{"127.0.0.1"}, AdminPassword: "test-admin-password-long-enough", SessionSecret: "test-session-secret-separate-and-long-enough", Documents: docs}, w)
+	cfg := Config{Addr: addr, Hosts: []string{"127.0.0.1"}, AdminPassword: "test-admin-password-long-enough", SessionSecret: "test-session-secret-separate-and-long-enough", Documents: docs}
+	base := "http://" + addr
+	client := &http.Client{Timeout: time.Second}
+	secureSessionCookie := false
+	if proxied {
+		target, _ := url.Parse(base)
+		proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
+		defer proxy.Close()
+		base = proxy.URL
+		cfg.PublicOrigin = base
+		client = proxy.Client()
+		client.Timeout = time.Second
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.Response != nil {
+				for _, cookie := range req.Response.Cookies() {
+					if cookie.Name == "admin_session" {
+						if !cookie.Secure {
+							return fmt.Errorf("proxy session cookie lacks Secure")
+						}
+						secureSessionCookie = true
+					}
+				}
+			}
+			return nil
+		}
+	}
+	app, err := New(cfg, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +93,8 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	base := "http://" + addr
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: time.Second}
+	client.Jar = jar
 	for i := 0; i < 100; i++ {
 		resp, err := client.Get(base + "/healthz/")
 		if err == nil {
@@ -70,6 +107,16 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 	resp, err := client.Get(base + "/admin/?file=README.md")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if proxied {
+		if !app.Config.CookieSecure {
+			t.Fatal("Secure config not set")
+		}
+		for _, cookie := range resp.Cookies() {
+			if !cookie.Secure {
+				t.Fatalf("proxy cookie %s lacks Secure", cookie.Name)
+			}
+		}
 	}
 	body := read(resp)
 	if resp.StatusCode != 200 || !strings.Contains(body, "Admin password") || strings.Contains(body, "# Original") {
@@ -100,6 +147,15 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 	body = read(resp)
 	if !strings.Contains(body, "Choose an instruction to edit") {
 		t.Fatalf("login failed: %d", resp.StatusCode)
+	}
+	if proxied {
+		if !secureSessionCookie {
+			t.Fatal("secure proxy session cookie missing")
+		}
+		secure, _ := url.Parse(base)
+		if len(jar.Cookies(secure)) < 2 {
+			t.Fatal("proxy session/CSRF cookies missing")
+		}
 	}
 	if strings.Contains(body, "history/record.md") {
 		t.Fatal("agent record leaked into default editing list")
@@ -193,4 +249,5 @@ func TestAdminAuthenticationAndSaving(t *testing.T) {
 	if resp.StatusCode != 401 {
 		t.Fatal("logout failed")
 	}
+
 }

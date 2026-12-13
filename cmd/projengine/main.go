@@ -22,6 +22,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	addr := flag.String("listen", "127.0.0.1:8092", "Private or loopback address")
 	hosts := flag.String("hosts", "localhost,127.0.0.1", "Comma-separated allowed HTTP hostnames; listen IP is also allowed")
+	publicOrigin := flag.String("public-origin", "", "HTTPS origin of a private reverse proxy; administration uses this origin and secure cookies")
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatal(err)
@@ -42,7 +43,7 @@ func main() {
 	syncStatus := flag.String("sync-status-file", "", "Optional status file from the separate Git sync service")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("ProjEngine 0.1.1")
+		fmt.Println("ProjEngine 0.1.2")
 		return
 	}
 	host, err := web.ValidateAddress(*addr)
@@ -68,7 +69,7 @@ func main() {
 			allowed = append(allowed, h)
 		}
 	}
-	cfg := web.Config{Addr: *addr, Hosts: allowed, WorkspaceName: *workspaceName}
+	cfg := web.Config{Addr: *addr, Hosts: allowed, WorkspaceName: *workspaceName, PublicOrigin: *publicOrigin}
 	if *passwordFile != "" || *sessionFile != "" {
 		cfg.AdminPassword, err = readSecret(*passwordFile)
 		if err != nil {
