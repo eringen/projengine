@@ -6,7 +6,7 @@ const net=require('node:net');
 const {spawn,execFileSync}=require('node:child_process');
 let dir,server,base,configDir;
 const password='browser-test-admin-password-not-for-production';
-const task=(id,title,owner='alex')=>`---\nid: "${id}"\ntitle: "${title}"\narea: "code"\nsystem: "follower"\nowner: "${owner}"\ncreated: "2026-12-13"\nupdated: "2026-12-13"\n---\n## Outcome\nFollow project activity\n## Context\nBrowser fixture\n## Scope\nTest scope\n## Approach\nBuild\n## Completion checks\nCheck live behavior\n## Handoff\n**Initial handoff**\n## Result\nDelivered\n## Evidence\nVerified\n`;
+const task=(id,title,owner='alex')=>`---\nid: "${id}"\ntitle: "${title}"\narea: "code"\nsystem: "demo"\nowner: "${owner}"\ncreated: "2026-12-13"\nupdated: "2026-12-13"\n---\n## Outcome\nFollow project activity\n## Context\nBrowser fixture\n## Scope\nTest scope\n## Approach\nBuild\n## Completion checks\nCheck live behavior\n## Handoff\n**Initial handoff**\n## Result\nDelivered\n## Evidence\nVerified\n`;
 test.beforeAll(async()=>{
  dir=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-test-'));
  for(const s of ['inbox','ready','active','done'])await fs.mkdir(path.join(dir,'tasks',s),{recursive:true});
@@ -19,7 +19,7 @@ test.beforeAll(async()=>{
  await fs.mkdir(path.join(dir,'workflows'));
  await fs.writeFile(path.join(dir,'workflows','execute.md'),'# Execute\n\nClaim work before editing.\n');
  execFileSync('git',['-C',dir,'init','-q']);execFileSync('git',['-C',dir,'add','.']);
- configDir=await fs.mkdtemp(path.join(os.tmpdir(),'follower-admin-test-'));
+ configDir=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-admin-test-'));
  await fs.writeFile(path.join(configDir,'password'),password,{mode:0o600});
  await fs.writeFile(path.join(configDir,'session'),'browser-test-session-secret-separate-long-enough',{mode:0o600});
  base=`http://127.0.0.1:${port}`;
@@ -145,9 +145,10 @@ test('pushed task deletions and blocked updates reach the board without reloadin
  const origin=path.join(configDir,'origin.git'),writer=path.join(configDir,'writer');
  execFileSync('git',['clone','--bare',dir,origin],{stdio:'pipe'});git(dir,'remote','add','origin',origin);
  execFileSync('git',['clone',origin,writer],{stdio:'pipe'});identity(writer);
- const notification=path.join(configDir,'.local','state','projengine','sync-request');
+ const notification=path.join(configDir,'sync-request');
  await fs.mkdir(path.dirname(notification),{recursive:true});
- await fs.copyFile('deploy/workspace-post-receive',path.join(origin,'hooks','post-receive'));await fs.chmod(path.join(origin,'hooks','post-receive'),0o755);
+ await fs.copyFile('deploy/post-receive',path.join(origin,'hooks','post-receive'));await fs.chmod(path.join(origin,'hooks','post-receive'),0o755);
+ git(origin,'config','projengine.notifyFile',notification);git(origin,'config','projengine.branch','main');
  const publish=()=>execFileSync('git',['-C',writer,'push','origin','main'],{stdio:'pipe',env:{...process.env,HOME:configDir}});
  const sync=()=>execFileSync('python3',['deploy/sync-workspace.py','--checkout',dir,'--origin',origin,'--lock',path.join(configDir,'workspace.lock'),'--status',path.join(configDir,'sync-status.json')],{stdio:'pipe',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
  await page.goto(base+'/?view=board');await page.evaluate(()=>{window.keptBoard=true});

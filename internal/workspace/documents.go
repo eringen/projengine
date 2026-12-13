@@ -249,7 +249,7 @@ func (d *Documents) Save(ctx context.Context, name, expected, content string) (D
 	if err = writeBackup(backup, backupData); err != nil {
 		return Document{}, errors.New("Cannot finish backup; nothing was saved")
 	}
-	temp := path.Join(path.Dir(name), ".follower-"+suffix+".tmp")
+	temp := path.Join(path.Dir(name), ".projengine-"+suffix+".tmp")
 	f, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return Document{}, errors.New("Cannot create replacement file")

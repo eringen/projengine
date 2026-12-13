@@ -9,7 +9,7 @@ import (
 )
 
 func fixture(id string) string {
-	return "---\nid: \"" + id + "\"\ntitle: \"A live task\"\narea: \"code\"\nsystem: \"follower\"\nowner: \"alex\"\ncreated: \"2026-12-13\"\nupdated: \"2026-12-13\"\n---\n" + "## Outcome\nShip it\n## Context\nContext\n## Scope\nScope\n## Approach\nBuild\n## Completion checks\nVerify\n## Handoff\n<!-- hidden -->\nWorking\n## Result\n\n## Evidence\n"
+	return "---\nid: \"" + id + "\"\ntitle: \"A live task\"\narea: \"code\"\nsystem: \"demo\"\nowner: \"alex\"\ncreated: \"2026-12-13\"\nupdated: \"2026-12-13\"\n---\n" + "## Outcome\nShip it\n## Context\nContext\n## Scope\nScope\n## Approach\nBuild\n## Completion checks\nVerify\n## Handoff\n<!-- hidden -->\nWorking\n## Result\n\n## Evidence\n"
 }
 func workspace(t *testing.T) string {
 	t.Helper()

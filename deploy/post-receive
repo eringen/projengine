@@ -1,0 +1,12 @@
+#!/bin/sh
+# Install in a local bare repository; configure paths with configure-sync.py.
+# A push only wakes the sync service. It never starts an agent.
+umask 077
+notify=$(git config --get projengine.notifyFile) || exit 0
+branch=$(git config --get projengine.branch) || branch=main
+while read -r old new ref; do
+    if [ "$ref" = "refs/heads/$branch" ]; then
+        printf '%s\n' "$new" > "$notify"
+    fi
+done
+exit 0

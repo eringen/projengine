@@ -27,6 +27,22 @@ class WorkspaceTest(unittest.TestCase):
             self.assertTrue((workspace / "tasks/inbox/first-task.md").exists())
             subprocess.run(["python3", str(workspace / "tools/tasks.py"), "check"], check=True, capture_output=True)
 
+    def test_admin_setup_preserves_private_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, state = Path(directory) / "config", Path(directory) / "state"
+            command = ["python3", str(ROOT / "scripts/init-admin.py"), "--config-dir", str(config), "--state-dir", str(state)]
+            first = subprocess.run(command, check=True, capture_output=True)
+            password = (config / "admin-password").read_bytes()
+            secret = (config / "session-secret").read_bytes()
+            self.assertNotEqual(password, secret)
+            self.assertNotIn(password.strip(), first.stdout)
+            subprocess.run(command, check=True, capture_output=True)
+            self.assertEqual((config / "admin-password").read_bytes(), password)
+            self.assertEqual((config / "session-secret").stat().st_mode & 0o777, 0o600)
+            self.assertEqual((state / "backups").stat().st_mode & 0o777, 0o700)
+            (config / "admin-password").chmod(0o644)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
     def test_demo_is_explicit_and_valid(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory) / "workspace"

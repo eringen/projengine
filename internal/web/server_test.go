@@ -154,8 +154,8 @@ Working
 }
 
 func TestFilters(t *testing.T) {
-	snapshot := workspace.Snapshot{Tasks: []workspace.Task{{ID: "a", Title: "Ship dashboard", System: "follower", Owner: "alex", State: "active", Sections: map[string]string{"Handoff": "Browser testing"}}, {ID: "b", Title: "Other", System: "else", Owner: "sam", State: "done"}}}
-	p := data(snapshot, map[string][]string{"q": {"browser"}, "owner": {"alex"}, "project": {"follower"}})
+	snapshot := workspace.Snapshot{Tasks: []workspace.Task{{ID: "a", Title: "Ship dashboard", System: "demo", Owner: "alex", State: "active", Sections: map[string]string{"Handoff": "Browser testing"}}, {ID: "b", Title: "Other", System: "else", Owner: "sam", State: "done"}}}
+	p := data(snapshot, map[string][]string{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}})
 	if p.Shown != 1 || p.Tasks[0].ID != "a" || p.Active != 1 || p.Done != 1 {
 		t.Fatal("filter or global counts wrong")
 	}
