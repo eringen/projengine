@@ -46,15 +46,18 @@ type Commit struct {
 }
 
 type Snapshot struct {
-	Tasks        []Task    `json:"tasks"`
-	Commits      []Commit  `json:"commits"`
-	Warnings     []string  `json:"warnings"`
-	CheckedAt    time.Time `json:"checkedAt"`
-	LastSuccess  time.Time `json:"lastSuccess"`
-	Revision     string    `json:"revision"`
-	Available    bool      `json:"available"`
-	GitAvailable bool      `json:"gitAvailable"`
-	SyncState    string    `json:"syncState,omitempty"`
+	Tasks             []Task    `json:"tasks"`
+	Commits           []Commit  `json:"commits"`
+	Warnings          []string  `json:"warnings"`
+	CheckedAt         time.Time `json:"checkedAt"`
+	LastSuccess       time.Time `json:"lastSuccess"`
+	Revision          string    `json:"revision"`
+	Available         bool      `json:"available"`
+	GitAvailable      bool      `json:"gitAvailable"`
+	SyncState         string    `json:"syncState,omitempty"`
+	Source            string    `json:"source"`
+	PublishedCommit   string    `json:"publishedCommit,omitempty"`
+	CheckoutSyncState string    `json:"checkoutSyncState,omitempty"`
 }
 
 func Parse(data []byte, state, name string) (Task, error) {
@@ -220,12 +223,15 @@ func Read(path string) (Snapshot, error) {
 	return snapshot, nil
 }
 
-// No shell is involved. The only Git operation reads bounded recent commit metadata.
-func readCommits(ctx context.Context, path string) ([]Commit, error) {
+// No shell is involved; recent commit metadata is bounded and optionally pinned.
+func readCommits(ctx context.Context, path string, revision ...string) ([]Commit, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-pager", "-C", path, "log", "-20", "--format=%h%x1f%s%x1f%an%x1f%aI", "--no-show-signature", "--", "tasks")
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	args := []string{"--no-pager", "-C", path, "log", "-20", "--format=%h%x1f%s%x1f%an%x1f%aI", "--no-show-signature"}
+	args = append(args, revision...)
+	args = append(args, "--", "tasks")
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
 	out := &limitedBuffer{}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
@@ -258,6 +264,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 type Watcher struct {
 	SyncStatusFile string
+	Published      *Published
 	path           string
 	mu             sync.RWMutex
 	current        Snapshot
@@ -271,13 +278,20 @@ func NewWatcher(path string) *Watcher { return &Watcher{path: path} }
 // Snapshot values are immutable after publication; callers must not modify slices/maps.
 func (w *Watcher) Snapshot() Snapshot { w.mu.RLock(); defer w.mu.RUnlock(); return w.current }
 func (w *Watcher) Refresh(ctx context.Context) {
-	fresh, err := Read(w.path)
+	var fresh Snapshot
+	var err error
+	if w.Published != nil {
+		fresh, err = w.Published.Read(ctx)
+	} else {
+		fresh, err = Read(w.path)
+		fresh.Source = "workspace"
+	}
 	if err != nil {
 		fresh = w.Snapshot()
 		fresh.Available = false
 		fresh.CheckedAt = time.Now().UTC()
 		fresh.Warnings = []string{err.Error() + ". Showing the last readable snapshot."}
-	} else if time.Now().After(w.nextGit) {
+	} else if w.Published == nil && time.Now().After(w.nextGit) {
 		commits, gitErr := readCommits(ctx, w.path)
 		w.gitOK = gitErr == nil
 		if gitErr == nil {
@@ -285,22 +299,33 @@ func (w *Watcher) Refresh(ctx context.Context) {
 		}
 		w.nextGit = time.Now().Add(10 * time.Second)
 	}
-	fresh.Commits, fresh.GitAvailable = w.commits, w.gitOK
 	var syncWarning string
-	fresh.SyncState, syncWarning = readSyncStatus(w.SyncStatusFile)
+	if w.Published == nil {
+		fresh.Commits, fresh.GitAvailable = w.commits, w.gitOK
+		fresh.SyncState, syncWarning = readSyncStatus(w.SyncStatusFile)
+	} else {
+		fresh.Source = "published"
+		fresh.SyncState = "current"
+		if !fresh.Available {
+			fresh.SyncState = "unavailable"
+		}
+		fresh.CheckoutSyncState, _ = readSyncStatus(w.SyncStatusFile)
+	}
 	if syncWarning != "" {
 		fresh.Warnings = append(fresh.Warnings, syncWarning)
 	}
-	if !w.gitOK {
+	if w.Published == nil && !w.gitOK {
 		fresh.Warnings = append(fresh.Warnings, "Git activity is unavailable; task files are still followed.")
 	}
 	encoded, _ := json.Marshal(struct {
-		Tasks     []Task
-		Commits   []Commit
-		Warnings  []string
-		Available bool
-		SyncState string
-	}{fresh.Tasks, fresh.Commits, fresh.Warnings, fresh.Available, fresh.SyncState})
+		Tasks           []Task
+		Commits         []Commit
+		Warnings        []string
+		Available       bool
+		SyncState       string
+		Source          string
+		PublishedCommit string
+	}{fresh.Tasks, fresh.Commits, fresh.Warnings, fresh.Available, fresh.SyncState, fresh.Source, fresh.PublishedCommit})
 	sum := sha256.Sum256(encoded)
 	fresh.Revision = hex.EncodeToString(sum[:8])
 	w.mu.Lock()
