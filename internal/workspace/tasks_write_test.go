@@ -377,3 +377,139 @@ func TestPublishTasksPreservesUnrelatedDraftsAndRecoversRejectedPush(t *testing.
 		t.Fatalf("unrelated draft lost after rejected push")
 	}
 }
+
+func TestPublishRollbackPreservesStagedAndUnstagedWork(t *testing.T) {
+	dir, docs := setupTaskWorkspace(t)
+	gitOut := func(repo string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".projengine.lock\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# HEAD version\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(dir, "init", "-q", "-b", "main")
+	gitOut(dir, "config", "user.name", "Test")
+	gitOut(dir, "config", "user.email", "test@example.invalid")
+	gitOut(dir, "config", "commit.gpgsign", "false")
+	gitOut(dir, "add", ".")
+	gitOut(dir, "commit", "-qm", "initial")
+
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	gitOut(dir, "clone", "--bare", "-q", dir, bare)
+
+	pub, err := NewPublished(t.Context(), bare, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Three distinct README versions: HEAD ("# HEAD version"), index ("# Staged version"), working tree ("# Working version").
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Staged version\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(dir, "add", "README.md")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Working version\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := docs.CreateTask(TaskCreateInput{
+		Title: "Rollback fixture", Area: "code", System: "alpha",
+		Sections: map[string]string{"Outcome": "Keep staged work safe", "Approach": "Isolated index", "Completion checks": "Verify index blobs"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recordState := func() (branch, head, indexStage, stagedReadme, workingReadme, remoteRef string) {
+		branch = gitOut(dir, "symbolic-ref", "HEAD")
+		head = gitOut(dir, "rev-parse", "HEAD")
+		indexStage = gitOut(dir, "ls-files", "--stage")
+		stagedReadme = gitOut(dir, "show", ":README.md")
+		b, _ := os.ReadFile(filepath.Join(dir, "README.md"))
+		workingReadme = string(b)
+		remoteRef = gitOut(bare, "rev-parse", "refs/heads/main")
+		return
+	}
+
+	origBranch, origHead, origStage, origStagedReadme, origWorkingReadme, origRemote := recordState()
+	if origStagedReadme != "# Staged version" || origWorkingReadme != "# Working version\n" {
+		t.Fatalf("fixture setup wrong: staged=%q working=%q", origStagedReadme, origWorkingReadme)
+	}
+
+	// 1. Force a REAL post-commit push rejection via bare repo pre-receive hook.
+	hookPath := filepath.Join(bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "rejected push", nil); !errors.Is(err, ErrPublishConflict) {
+		t.Fatalf("expected ErrPublishConflict on pre-receive rejection, got %v", err)
+	}
+	b2, h2, s2, sr2, wr2, r2 := recordState()
+	if b2 != origBranch || h2 != origHead || s2 != origStage || sr2 != origStagedReadme || wr2 != origWorkingReadme || r2 != origRemote {
+		t.Fatalf("post-commit push rejection mutated state!\nbranch: %q vs %q\nhead: %q vs %q\nstage: %q vs %q\nstagedReadme: %q vs %q\nworking: %q vs %q\nremote: %q vs %q",
+			b2, origBranch, h2, origHead, s2, origStage, sr2, origStagedReadme, wr2, origWorkingReadme, r2, origRemote)
+	}
+	if st := docs.PublishStatus(t.Context(), pub); st.PendingCount != 1 {
+		t.Fatalf("pending task lost after rejection: %+v", st)
+	}
+
+	// 2. Commit failure (unwritable .git/objects) leaves all state intact.
+	if os.Geteuid() != 0 {
+		objDir := filepath.Join(dir, ".git", "objects")
+		if err := os.Chmod(objDir, 0555); err == nil {
+			// Also protect existing fanout subdirs if any.
+			_, commitErr := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "commit fail", nil)
+			_ = os.Chmod(objDir, 0755)
+			if commitErr == nil {
+				t.Fatal("expected error when .git/objects is unwritable")
+			}
+			b3, h3, s3, sr3, wr3, r3 := recordState()
+			if b3 != origBranch || h3 != origHead || s3 != origStage || sr3 != origStagedReadme || wr3 != origWorkingReadme || r3 != origRemote {
+				t.Fatalf("commit failure mutated checkout state")
+			}
+		}
+	}
+
+	// 3. Remove the pre-receive rejection -> retry succeeds cleanly, publishes ONLY tasks/,
+	// and preserves BOTH the staged README blob in index AND the unstaged working README!
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	res, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "clean publish", nil)
+	if err != nil {
+		t.Fatalf("retry after removing rejection failed: %v", err)
+	}
+	if gitOut(bare, "rev-parse", "refs/heads/main") != res.Commit {
+		t.Fatal("remote ref did not advance to published commit")
+	}
+	if gitOut(dir, "rev-parse", "HEAD") != res.Commit {
+		t.Fatal("checkout HEAD did not advance to published commit")
+	}
+	if gitOut(dir, "symbolic-ref", "HEAD") != origBranch {
+		t.Fatal("checkout branch changed")
+	}
+	committedFiles := gitOut(bare, "show", "--name-only", "--pretty=format:", res.Commit)
+	wantFile := "tasks/inbox/" + rec.Task.ID + ".md"
+	if committedFiles != wantFile {
+		t.Fatalf("remote commit included unexpected files: got %q, want %q", committedFiles, wantFile)
+	}
+	if got := gitOut(bare, "show", res.Commit+":README.md"); got != "# HEAD version" {
+		t.Fatalf("remote README changed: %q", got)
+	}
+	if got := gitOut(dir, "show", ":README.md"); got != "# Staged version" {
+		t.Fatalf("staged README blob lost on successful publish: %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "# Working version\n" {
+		t.Fatalf("working README lost on successful publish: %q", string(b))
+	}
+	if st := docs.PublishStatus(t.Context(), pub); st.PendingCount != 0 {
+		t.Fatalf("expected 0 pending tasks after clean publish, got %+v", st)
+	}
+}

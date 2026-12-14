@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -82,13 +83,18 @@ func (p *Published) Ref() string {
 	return p.ref
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+func runGitEnv(ctx context.Context, dir string, extraEnv []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+	cmd.Env = append(env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitEnv(ctx, dir, nil, args...)
 }
 
 func runGitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -346,10 +352,12 @@ func (d *Documents) PublishStatus(ctx context.Context, published *Published) Pub
 	return st
 }
 
-// PublishTasks stages and commits only pending changes under tasks/, preserving
-// unrelated local drafts, and pushes cleanly to the published repository without
-// force-pushing. Authorization is checked under both writer locks against the
-// entire pending change set before staging anything.
+// PublishTasks builds a candidate commit using an isolated temporary Git index
+// containing HEAD plus only pending changes under tasks/, pushes it to the
+// published repository before touching checkout HEAD or the user's real index,
+// and only advances the checkout branch and tasks/ index entries once the push
+// succeeds. On any failure, the original branch, staged index blobs, working
+// files, and pending task edits remain completely untouched.
 func (d *Documents) PublishTasks(ctx context.Context, published *Published, actorName, actorEmail, message string, authorize PublishAuthorizer) (PublishResult, error) {
 	if d == nil || published == nil || !d.TasksWritable() {
 		return PublishResult{}, ErrPublishDisabled
@@ -378,6 +386,13 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 		return PublishResult{}, errors.New("workspace checkout has no valid HEAD commit")
 	}
 	prevHead := strings.TrimSpace(prevHeadOut)
+	prevTreeOut, err := runGit(ctx, d.Workspace, "rev-parse", "--verify", "HEAD^{tree}")
+	if err != nil {
+		return PublishResult{}, errors.New("workspace checkout has no valid HEAD tree")
+	}
+	prevTree := strings.TrimSpace(prevTreeOut)
+	headRefOut, headRefErr := runGit(ctx, d.Workspace, "symbolic-ref", "-q", "HEAD")
+	headRef := strings.TrimSpace(headRefOut)
 
 	if strings.TrimSpace(actorName) == "" {
 		actorName = "ProjEngine"
@@ -389,30 +404,63 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 		message = fmt.Sprintf("update %d task change(s)", len(st.Changes))
 	}
 
-	// Stage only tasks/ so unrelated drafts elsewhere in the checkout stay untouched.
-	if out, err := runGit(ctx, d.Workspace, "add", "-A", "--", "tasks"); err != nil {
+	// Stage only tasks/ in an isolated temporary index so the user's real
+	// .git/index (including any staged unrelated drafts) is never mutated.
+	tmpDir, err := os.MkdirTemp("", "projengine-publish-")
+	if err != nil {
+		return PublishResult{}, fmt.Errorf("prepare publish index: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpEnv := []string{"GIT_INDEX_FILE=" + filepath.Join(tmpDir, "index")}
+
+	if out, err := runGitEnv(ctx, d.Workspace, tmpEnv, "read-tree", prevHead); err != nil {
+		return PublishResult{}, fmt.Errorf("read HEAD tree: %s", strings.TrimSpace(out))
+	}
+	if out, err := runGitEnv(ctx, d.Workspace, tmpEnv, "add", "-A", "--", "tasks"); err != nil {
 		return PublishResult{}, fmt.Errorf("stage task changes: %s", strings.TrimSpace(out))
 	}
-	if out, err := runGit(ctx, d.Workspace,
-		"-c", "commit.gpgsign=false",
-		"-c", "user.name="+actorName,
-		"-c", "user.email="+actorEmail,
-		"commit", "-m", message, "--", "tasks"); err != nil {
-		_, _ = runGit(ctx, d.Workspace, "reset", "--mixed", "--", "tasks")
-		return PublishResult{}, fmt.Errorf("commit task changes: %s", strings.TrimSpace(out))
-	}
-
-	newHeadOut, err := runGit(ctx, d.Workspace, "rev-parse", "--verify", "HEAD^{commit}")
+	treeOut, err := runGitEnv(ctx, d.Workspace, tmpEnv, "write-tree")
 	if err != nil {
-		_, _ = runGit(ctx, d.Workspace, "reset", "--mixed", prevHead)
-		return PublishResult{}, errors.New("could not read created commit")
+		return PublishResult{}, fmt.Errorf("write task tree: %s", strings.TrimSpace(treeOut))
 	}
-	newHead := strings.TrimSpace(newHeadOut)
+	newTree := strings.TrimSpace(treeOut)
+	if newTree == prevTree {
+		return PublishResult{}, ErrNothingToPublish
+	}
 
-	if _, err := runGit(ctx, d.Workspace, "push", "--no-verify", published.repo, "HEAD:"+published.ref); err != nil {
-		// Roll back only the unpushed commit; keep all local task edits and unrelated drafts.
-		_, _ = runGit(ctx, d.Workspace, "reset", "--mixed", prevHead)
+	commitEnv := []string{
+		"GIT_AUTHOR_NAME=" + actorName,
+		"GIT_AUTHOR_EMAIL=" + actorEmail,
+		"GIT_COMMITTER_NAME=" + actorName,
+		"GIT_COMMITTER_EMAIL=" + actorEmail,
+	}
+	commitOut, err := runGitEnv(ctx, d.Workspace, commitEnv,
+		"-c", "commit.gpgsign=false",
+		"commit-tree", newTree, "-p", prevHead, "-m", message)
+	if err != nil {
+		return PublishResult{}, fmt.Errorf("create task commit: %s", strings.TrimSpace(commitOut))
+	}
+	newHead := strings.TrimSpace(commitOut)
+
+	// Push the candidate commit BEFORE advancing the checkout branch or touching
+	// the user's index. A rejected push therefore requires zero rollback.
+	if _, err := runGit(ctx, d.Workspace, "push", "--no-verify", published.repo, newHead+":"+published.ref); err != nil {
 		return PublishResult{}, ErrPublishConflict
+	}
+
+	// Push succeeded: advance checkout HEAD atomically and sync ONLY tasks/ in
+	// the real index, preserving all unrelated staged and unstaged changes.
+	if headRefErr == nil && headRef != "" {
+		if out, err := runGit(ctx, d.Workspace, "update-ref", headRef, newHead, prevHead); err != nil {
+			return PublishResult{}, fmt.Errorf("published to remote (%s) but failed to advance %s: %s", newHead, headRef, strings.TrimSpace(out))
+		}
+	} else {
+		if out, err := runGit(ctx, d.Workspace, "update-ref", "--no-deref", "HEAD", newHead, prevHead); err != nil {
+			return PublishResult{}, fmt.Errorf("published to remote (%s) but failed to advance HEAD: %s", newHead, strings.TrimSpace(out))
+		}
+	}
+	if out, err := runGit(ctx, d.Workspace, "reset", "--mixed", "-q", "HEAD", "--", "tasks"); err != nil {
+		return PublishResult{}, fmt.Errorf("published to remote (%s) but failed to sync tasks index: %s", newHead, strings.TrimSpace(out))
 	}
 
 	sysSet := map[string]bool{}
