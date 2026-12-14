@@ -78,10 +78,9 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   (`projengine-theme`) and applied before first paint; when browser storage is
   disabled or unavailable, switching still works for the current page load and
   falls back to `Default` on reload.
-- **Optional published views & explicit publication:** read tasks directly from
-  your local Git server even while agents hold the workspace lock. Local task
-  edits show a pending-publication banner and can be published explicitly
-  (committing and pushing only `tasks/` while preserving unrelated drafts).
+- **Published views and signed task saves:** read tasks directly from
+  your local Git server even while agents hold the workspace lock. Choose explicit publication, external Git pushes or automatic signed
+  publication of each task save.
 
 ## How it works
 
@@ -268,6 +267,30 @@ owner/admin rules on active claims). Instruction-editing access does not grant
 task publication. Pending counts, file paths, banners, and WebSocket publish
 notices are filtered by each viewer's visible projects.
 
+### Automatically sign and push web task changes
+
+Set `-auto-publish-key /absolute/path/to/web-ed25519` together with
+`-published-repo`. Use a dedicated Ed25519 signing key outside the workspace
+with mode 0600 and a matching `.pub` file. The service needs Git with SSH
+signing support, `ssh-keygen`, and write access to the checkout's Git metadata
+and the local bare repository. Keep the key separate from SSH login keys.
+For a new installation, generate it once as the service account.
+
+```sh
+mkdir -p -m 700 "$HOME/.config/projengine/signing"
+ssh-keygen -t ed25519 -N '' -C 'ProjEngine task publication' -f "$HOME/.config/projengine/signing/web-ed25519"
+```
+
+An authorized create, edit or move verifies and pushes a signed commit before
+the server confirms publication. The logged-in user is the author and
+ProjEngine is the committer. Only that card's old and new paths are included.
+Other drafts stay local. The API returns the published `commit` on success.
+A signing or push problem leaves the save in the checkout with a
+`publishWarning`. Review the pending tasks and use **Publish changes** to
+retry the entire authorized batch. Resolve a diverged checkout, pre-existing
+staged edits or unrecognized files through Git first. Guidance edits stay
+local. Automatic publication is incompatible with `-disable-publish`.
+
 The guidance editor exposes nine canonical files: `README.md`, `START_HERE.md`,
 `AGENTS.md`, `preferences.md`, the three workflow guides, `runbooks/git-sync.md`,
 and `templates/task.md`. Everything else is a read-only record (scoped by each
@@ -323,6 +346,7 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | --- | --- | --- |
 | `-workspace` | `./examples/workspace` | Markdown workspace path |
 | `-published-repo` | disabled | Local bare Git source for published task views |
+| `-auto-publish-key` | disabled | Sign, verify and push each web task save using a dedicated SSH key, also sign explicit retries |
 | `-disable-publish` | false | Require external Git publication while retaining local task edits and pending counts |
 | `-published-branch` | `main` | Branch in the published repository |
 | `-workspace-name` | `Workspace` | Label shown in the website |

@@ -56,6 +56,14 @@ Keep the proxy restricted to the intended private network.
   are filtered to each viewer's visible projects. Publication commits only
   `tasks/`, preserves unrelated local drafts, and rolls back its unpushed commit
   if the bare repository rejected the push.
+- With `-auto-publish-key`, every web task commit uses a dedicated SSH key
+  held by the service. The server verifies the signature against its companion
+  public key before pushing. Automatic publication checks the session again
+  and stages only the saved task, including both paths for moves. Signing or
+  verification errors leave a draft. Manual retries also require signatures.
+  Protect the key and its public file from changes by the service. A service
+  signature identifies the publisher. The author's identity comes from the
+  application session.
 - Nine canonical human guidance paths are editable by admins and users granted
   `can_edit_instructions`. An operator can add specific root-level files with
   `-extra-guidance`; nested records remain read-only.
