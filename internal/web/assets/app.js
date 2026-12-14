@@ -18,7 +18,7 @@
     done: ['inbox'],
   };
   const SECTIONS = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks', 'Handoff', 'Result', 'Evidence'];
-  const AREAS = ['code', 'infra', 'home', 'ops', 'docs'];
+  const AREAS = ['code', 'product', 'infra', 'home', 'ops', 'docs', 'research', 'planning'];
 
   const wsURL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws/';
 
@@ -401,6 +401,21 @@
     return select;
   }
 
+  function buildAreaField(currentValue, inputId) {
+    const listId = inputId + '-list';
+    const suggestions = AREAS.slice();
+    if (currentValue && !suggestions.includes(currentValue)) {
+      suggestions.unshift(currentValue);
+    }
+    const datalist = el('datalist', { id: listId }, suggestions.map(a => el('option', { value: a })));
+    const input = el('input', {
+      id: inputId, name: 'area', type: 'text', required: true,
+      value: currentValue || '', placeholder: 'code',
+      list: listId, autocomplete: 'off',
+    });
+    return { field: el('div', { className: 'field-control' }, [input, datalist]), input };
+  }
+
   function openCreateModal() {
     if (!modalHost) return;
     const content = workspace.querySelector('.workspace-content');
@@ -417,9 +432,7 @@
 
     const statusBox = el('div', { className: 'save-status', role: 'status', 'aria-live': 'polite' });
     const titleInput = el('input', { id: 'create-task-title', name: 'title', type: 'text', required: true, placeholder: 'Short imperative title' });
-    const areaSelect = el('select', { id: 'create-task-area', name: 'area' },
-      AREAS.map(a => el('option', { value: a, text: a, selected: a === 'code' }))
-    );
+    const { field: areaField } = buildAreaField('code', 'create-task-area');
     const projectField = buildProjectField(projects, defaultProject, isAdmin, 'create-task-system');
 
     const sectionFields = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks'].map(name => {
@@ -437,7 +450,7 @@
       el('div', { className: 'task-form-grid' }, [
         el('label', { className: 'task-field-full', for: 'create-task-title' }, [el('span', { text: 'Title' }), titleInput]),
         el('label', { for: 'create-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
-        el('label', { for: 'create-task-area' }, [el('span', { text: 'Area' }), areaSelect]),
+        el('label', { for: 'create-task-area' }, [el('span', { text: 'Area' }), areaField]),
       ]),
       ...sectionFields,
       statusBox,
@@ -540,15 +553,18 @@
       text: options.notice || '',
     });
 
-    const titleInput = el('input', { id: 'edit-task-title', name: 'title', type: 'text', required: true, value: task.title || '' });
-    const areaSelect = el('select', { id: 'edit-task-area', name: 'area' },
-      AREAS.map(a => el('option', { value: a, text: a, selected: a === task.area }))
-    );
-    const projectField = buildProjectField(projects, task.system || '', Boolean(data.isAdmin), 'edit-task-system');
+    const origTitle = task.title || '';
+    const origArea = task.area || '';
+    const origSystem = task.system || '';
+    const origOwner = task.owner || '';
+
+    const titleInput = el('input', { id: 'edit-task-title', name: 'title', type: 'text', required: true, value: origTitle });
+    const { field: areaField, input: areaInput } = buildAreaField(origArea, 'edit-task-area');
+    const projectField = buildProjectField(projects, origSystem, Boolean(data.isAdmin), 'edit-task-system');
     const stateSelect = el('select', { id: 'edit-task-state', name: 'target_state', disabled: !data.canMove },
       stateOptions.map(st => el('option', { value: st, text: st, selected: st === targetState }))
     );
-    const ownerDefault = (targetState === 'active' && !task.owner) ? (data.actor || '') : (task.owner || '');
+    const ownerDefault = (targetState === 'active' && !origOwner) ? (data.actor || '') : origOwner;
     const ownerInput = el('input', {
       id: 'edit-task-owner', name: 'owner', type: 'text', value: ownerDefault,
       placeholder: 'Unassigned',
@@ -562,10 +578,12 @@
       }
     });
 
+    const sectionInputs = {};
     const sectionFields = SECTIONS.map(name => {
       const id = 'edit-sec-' + name.toLowerCase().replace(/\s+/g, '-');
       const textarea = el('textarea', { id, name: 'section_' + name, rows: 3 });
       textarea.value = raw[name] || '';
+      sectionInputs[name] = textarea;
       return el('label', { className: 'task-section-field', for: id }, [
         el('span', { text: name }),
         textarea,
@@ -586,7 +604,7 @@
       el('div', { className: 'task-form-grid' }, [
         el('label', { className: 'task-field-full', for: 'edit-task-title' }, [el('span', { text: 'Title' }), titleInput]),
         el('label', { for: 'edit-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
-        el('label', { for: 'edit-task-area' }, [el('span', { text: 'Area' }), areaSelect]),
+        el('label', { for: 'edit-task-area' }, [el('span', { text: 'Area' }), areaField]),
         el('label', { for: 'edit-task-state' }, [el('span', { text: 'State' }), stateSelect]),
         el('label', { for: 'edit-task-owner' }, [el('span', { text: 'Owner' }), ownerInput]),
       ]),
@@ -606,12 +624,29 @@
       statusBox.classList.remove('has-error');
       statusBox.textContent = 'Saving changes…';
       try {
-        const params = new URLSearchParams(new FormData(form));
-        if (stateSelect.disabled) {
-          params.set('target_state', data.state);
+        const params = new URLSearchParams();
+        params.set('id', task.id);
+        params.set('expected_state', data.state);
+        params.set('expected_revision', data.revision);
+        params.set('target_state', stateSelect.disabled ? data.state : stateSelect.value);
+        if (titleInput.value !== origTitle) {
+          params.set('title', titleInput.value);
         }
-        if (ownerInput.disabled) {
-          params.delete('owner');
+        if (areaInput.value !== origArea) {
+          params.set('area', areaInput.value);
+        }
+        const sysEl = form.elements.system;
+        if (sysEl && sysEl.value !== origSystem) {
+          params.set('system', sysEl.value);
+        }
+        if (!ownerInput.disabled && ownerInput.value !== origOwner) {
+          params.set('owner', ownerInput.value);
+        }
+        for (const name of SECTIONS) {
+          const val = sectionInputs[name].value;
+          if (val !== (raw[name] || '')) {
+            params.set('section_' + name, val);
+          }
         }
         const { response, payload } = await postForm('/api/tasks/edit/', params);
         if (!response.ok) {

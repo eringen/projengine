@@ -369,6 +369,76 @@ test('create task, drag-and-drop move, keyboard quick move, edit modal, and 409/
  expect(errors).toEqual([]);
 });
 
+test('title-only edit preserves bundled and custom areas byte-for-byte on desktop and mobile',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ const srcPath=path.join('examples','workspace','tasks','ready','search-shortcuts.md');
+ const dstPath=path.join(dir,'tasks','ready','search-shortcuts.md');
+ const customPath=path.join(dir,'tasks','ready','custom-area-task.md');
+ const originalBytes=await fs.readFile(srcPath,'utf8');
+ const customOriginal=originalBytes
+  .replace('id: "search-shortcuts"','id: "custom-area-task"')
+  .replace('title: "Add search shortcuts"','title: "Custom area card"')
+  .replace('area: "product"','area: "field-research"');
+ await fs.writeFile(dstPath,originalBytes);
+ await fs.writeFile(customPath,customOriginal);
+ try{
+  await loginAs(page,adminUser,password,base+'/?view=board');
+  // 1. Bundled search-shortcuts.md (area: "product"): title-only edit changes ONLY title and updated date!
+  await expect(page.locator('.task-card[data-task-id="search-shortcuts"]')).toBeVisible({timeout:6000});
+  await page.locator('.task-card[data-task-id="search-shortcuts"]').click();
+  await page.locator('[data-open-edit="search-shortcuts"]').click();
+  await expect(page.locator('#edit-task-area')).toHaveValue('product');
+  await page.locator('#edit-task-title').fill('Add keyboard search shortcuts');
+  await page.getByRole('button',{name:'Save task'}).click();
+  await expect(page.locator('#edit-task-form')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#detail-title')).toHaveText('Add keyboard search shortcuts');
+
+  const afterBytes=await fs.readFile(dstPath,'utf8');
+  const now=new Date();
+  const today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  const expectedBytes=originalBytes
+   .replace('title: "Add search shortcuts"','title: "Add keyboard search shortcuts"')
+   .replace(/updated: "[^"]+"/,`updated: "${today}"`);
+  expect(afterBytes).toBe(expectedBytes);
+
+  // 2. Custom area ("field-research") on 390px mobile: title-only preserves area, explicit edit updates it!
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/?view=board&task=custom-area-task');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.locator('[data-open-edit="custom-area-task"]').click();
+  await expect(page.locator('#edit-task-area')).toHaveValue('field-research');
+  await page.locator('#edit-task-title').fill('Custom area card renamed');
+  await page.getByRole('button',{name:'Save task'}).click();
+  await expect(page.locator('#edit-task-form')).toHaveCount(0);
+  const afterCustomTitle=await fs.readFile(customPath,'utf8');
+  expect(afterCustomTitle).toContain('area: "field-research"');
+  expect(afterCustomTitle).toContain('title: "Custom area card renamed"');
+
+  // Explicit area change persists after reload.
+  await page.locator('[data-open-edit="custom-area-task"]').click();
+  await page.locator('#edit-task-area').fill('hardware-lab');
+  await page.getByRole('button',{name:'Save task'}).click();
+  await expect(page.locator('#edit-task-form')).toHaveCount(0);
+  await page.reload();
+  await page.locator('[data-open-edit="custom-area-task"]').click();
+  await expect(page.locator('#edit-task-area')).toHaveValue('hardware-lab');
+  expect(await fs.readFile(customPath,'utf8')).toContain('area: "hardware-lab"');
+  await page.keyboard.press('Escape');
+
+  // 3. New task modal still defaults to "code".
+  await page.goto(base+'/?view=board');
+  await page.locator('[data-open-create]').click();
+  await expect(page.locator('#create-task-area')).toHaveValue('code');
+  await page.keyboard.press('Escape');
+  expect(errors).toEqual([]);
+ }finally{
+  await fs.rm(dstPath,{force:true});
+  await fs.rm(customPath,{force:true});
+ }
+});
+
 test('teams, visibility scoping, instruction grants, two-session WebSocket timing, and session expiry mid-edit',async({browser})=>{
  const adminCtx=await browser.newContext();
  const aliceCtx=await browser.newContext();
