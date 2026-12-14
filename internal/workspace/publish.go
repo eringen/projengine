@@ -368,7 +368,10 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 	}
 	defer unlock()
 
-	st := d.PublishStatus(ctx, published)
+	return d.publishLocked(ctx, published, actorName, actorEmail, message, authorize, d.PublishStatus(ctx, published), nil)
+}
+
+func (d *Documents) publishLocked(ctx context.Context, published *Published, actorName, actorEmail, message string, authorize PublishAuthorizer, st PublishStatus, saved *TaskRecord) (PublishResult, error) {
 	if len(st.Changes) == 0 {
 		return PublishResult{}, ErrNothingToPublish
 	}
@@ -393,6 +396,24 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 	prevTree := strings.TrimSpace(prevTreeOut)
 	headRefOut, headRefErr := runGit(ctx, d.Workspace, "symbolic-ref", "-q", "HEAD")
 	headRef := strings.TrimSpace(headRefOut)
+	paths := []string{"tasks"}
+	if d.AutoPublishKey != "" {
+		if headRefErr != nil || headRef != published.ref {
+			return PublishResult{}, ErrPublishConflict
+		}
+		for _, change := range st.Changes {
+			if change.Unknown || change.IsDelete {
+				return PublishResult{}, ErrPublishForbidden
+			}
+		}
+		paths = st.PendingFiles
+		if len(paths) == 0 {
+			return PublishResult{}, ErrNothingToPublish
+		}
+		if _, err := runGit(ctx, d.Workspace, append([]string{"diff", "--cached", "--quiet", "HEAD", "--"}, paths...)...); err != nil {
+			return PublishResult{}, ErrPublishConflict
+		}
+	}
 
 	if strings.TrimSpace(actorName) == "" {
 		actorName = "ProjEngine"
@@ -416,7 +437,7 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 	if out, err := runGitEnv(ctx, d.Workspace, tmpEnv, "read-tree", prevHead); err != nil {
 		return PublishResult{}, fmt.Errorf("read HEAD tree: %s", strings.TrimSpace(out))
 	}
-	if out, err := runGitEnv(ctx, d.Workspace, tmpEnv, "add", "-A", "--", "tasks"); err != nil {
+	if out, err := runGitEnv(ctx, d.Workspace, tmpEnv, append([]string{"add", "-A", "--"}, paths...)...); err != nil {
 		return PublishResult{}, fmt.Errorf("stage task changes: %s", strings.TrimSpace(out))
 	}
 	treeOut, err := runGitEnv(ctx, d.Workspace, tmpEnv, "write-tree")
@@ -428,19 +449,33 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 		return PublishResult{}, ErrNothingToPublish
 	}
 
+	if saved != nil {
+		blob, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", newTree+":"+saved.Path)
+		if err != nil || string(blob) != saved.Raw {
+			return PublishResult{}, ErrPublishConflict
+		}
+	}
 	commitEnv := []string{
 		"GIT_AUTHOR_NAME=" + actorName,
 		"GIT_AUTHOR_EMAIL=" + actorEmail,
-		"GIT_COMMITTER_NAME=" + actorName,
-		"GIT_COMMITTER_EMAIL=" + actorEmail,
 	}
-	commitOut, err := runGitEnv(ctx, d.Workspace, commitEnv,
-		"-c", "commit.gpgsign=false",
-		"commit-tree", newTree, "-p", prevHead, "-m", message)
-	if err != nil {
-		return PublishResult{}, fmt.Errorf("create task commit: %s", strings.TrimSpace(commitOut))
+	var newHead string
+	if d.AutoPublishKey != "" {
+		commitEnv = append(commitEnv, "GIT_COMMITTER_NAME=ProjEngine", "GIT_COMMITTER_EMAIL=projengine@projengine.local")
+		newHead, err = d.signTaskCommit(ctx, tmpDir, commitEnv, newTree, prevHead, message)
+		if err != nil {
+			return PublishResult{}, err
+		}
+	} else {
+		commitEnv = append(commitEnv, "GIT_COMMITTER_NAME="+actorName, "GIT_COMMITTER_EMAIL="+actorEmail)
+		commitOut, err := runGitEnv(ctx, d.Workspace, commitEnv,
+			"-c", "commit.gpgsign=false",
+			"commit-tree", newTree, "-p", prevHead, "-m", message)
+		if err != nil {
+			return PublishResult{}, fmt.Errorf("create task commit: %s", strings.TrimSpace(commitOut))
+		}
+		newHead = strings.TrimSpace(commitOut)
 	}
-	newHead := strings.TrimSpace(commitOut)
 
 	// Push the candidate commit BEFORE advancing the checkout branch or touching
 	// the user's index. A rejected push therefore requires zero rollback.
@@ -459,7 +494,7 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 			return PublishResult{}, fmt.Errorf("published to remote (%s) but failed to advance HEAD: %s", newHead, strings.TrimSpace(out))
 		}
 	}
-	if out, err := runGit(ctx, d.Workspace, "reset", "--mixed", "-q", "HEAD", "--", "tasks"); err != nil {
+	if out, err := runGit(ctx, d.Workspace, append([]string{"reset", "-q", "HEAD", "--"}, paths...)...); err != nil {
 		return PublishResult{}, fmt.Errorf("published to remote (%s) but failed to sync tasks index: %s", newHead, strings.TrimSpace(out))
 	}
 

@@ -34,15 +34,18 @@ func (e ValidationError) Is(target error) bool {
 }
 
 type TaskRecord struct {
-	Task        Task
-	State       string
-	Path        string
-	Revision    string
-	Raw         string
-	RawSections map[string]string
+	PublishedCommit string
+	PublishErr      error
+	Task            Task
+	State           string
+	Path            string
+	Revision        string
+	Raw             string
+	RawSections     map[string]string
 }
 
 type TaskCreateInput struct {
+	Publish       TaskPublisher
 	Title         string
 	Area          string
 	System        string
@@ -51,6 +54,7 @@ type TaskCreateInput struct {
 }
 
 type TaskUpdateInput struct {
+	Publish          TaskPublisher
 	ID               string
 	ExpectedState    string
 	ExpectedRevision string
@@ -651,14 +655,18 @@ func (d *Documents) CreateTask(input TaskCreateInput, authorize func(system stri
 		_ = dir.Sync()
 		dir.Close()
 	}
-	return TaskRecord{
+	saved := TaskRecord{
 		Task:        task,
 		State:       "inbox",
 		Path:        rel,
 		Revision:    revision(raw),
 		Raw:         string(raw),
 		RawSections: ExtractRawSections(raw),
-	}, nil
+	}
+	if input.Publish != nil {
+		saved.PublishedCommit, saved.PublishErr = input.Publish("", nil, saved)
+	}
+	return saved, nil
 }
 
 func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) (TaskRecord, error) {
@@ -887,12 +895,16 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 		dir.Close()
 	}
 
-	return TaskRecord{
+	saved := TaskRecord{
 		Task:        nextTask,
 		State:       targetState,
 		Path:        targetPath,
 		Revision:    revision(patched),
 		Raw:         string(patched),
 		RawSections: ExtractRawSections(patched),
-	}, nil
+	}
+	if input.Publish != nil {
+		saved.PublishedCommit, saved.PublishErr = input.Publish(currentPath, raw, saved)
+	}
+	return saved, nil
 }
