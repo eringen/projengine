@@ -1,0 +1,41 @@
+{{define "login"}}<!doctype html>
+<html lang="en" data-theme="default">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="csrf-token" content="{{.CSRF}}">
+  <meta name="color-scheme" content="dark light">
+  <title>Sign in · ProjEngine · {{workspaceName}}</title>
+  <script src="/public/theme.js"></script>
+  <link rel="icon" href="/public/favicon.svg"><link rel="stylesheet" href="/public/style.css">
+</head>
+<body class="login-page">
+  <div class="login-shell">
+    <header class="topbar login-topbar">
+      <a href="/login/" class="brand login-brand"><span class="brand-icon">p<span>·</span></span><span>proj<strong>engine</strong></span></a>
+      <div class="topbar-right">{{template "theme-picker" .}}</div>
+    </header>
+    <main class="login-main">
+      <section class="login-panel panel" aria-labelledby="login-heading">
+        <p class="eyebrow">WORKSPACE ACCESS</p>
+        <h1 id="login-heading">Sign in to {{workspaceName}}</h1>
+        {{if .Configured}}
+        <p class="intro">Sign in with your ProjEngine account to view tasks, edit work, or manage workspace rules.</p>
+        <form action="/login/" method="post" autocomplete="on">
+          <input type="hidden" name="_csrf" value="{{.CSRF}}">
+          <input type="hidden" name="next" value="{{.Next}}">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" type="text" value="{{.Username}}" required autocomplete="username" autofocus>
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" required autocomplete="current-password">
+          {{if .ErrorMessage}}<p class="form-error" role="alert">{{.ErrorMessage}}</p>{{end}}
+          <button class="primary-button" type="submit">Sign in →</button>
+        </form>
+        <p class="panel-note">Accounts and permissions are managed privately outside the Git repository.</p>
+        {{else}}
+        <p class="intro">No accounts have been provisioned yet. Run <code>scripts/init-admin.py</code> and start ProjEngine with <code>-admin-password-file</code> to create the first admin.</p>
+        {{end}}
+      </section>
+    </main>
+  </div>
+</body>
+</html>{{end}}

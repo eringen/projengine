@@ -119,6 +119,21 @@ func (p Permissions) CanCreateAnyTask() bool {
 	return false
 }
 
+func (p Permissions) CanMoveAnyTask() bool {
+	if p.User.Disabled {
+		return false
+	}
+	if p.User.IsAdmin || p.AllMoveTasks {
+		return true
+	}
+	for _, g := range p.Projects {
+		if g.CanMoveTasks {
+			return true
+		}
+	}
+	return false
+}
+
 func (p Permissions) CanEditInstructions() bool {
 	return !p.User.Disabled && (p.User.IsAdmin || p.User.CanEditInstructions)
 }

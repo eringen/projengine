@@ -18,13 +18,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eringen/projengine/internal/auth"
 	"github.com/eringen/projengine/internal/workspace"
 	"github.com/eringen/pubengine"
 	"github.com/eringen/pubengine/markdown"
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html workflow.html assets/*
+//go:embed templates.html admin.html login.html workflow.html assets/*
 var files embed.FS
 
 type Config struct {
@@ -34,7 +35,9 @@ type Config struct {
 	PublicOrigin                 string
 	AdminPassword, SessionSecret string
 	Documents                    *workspace.Documents
+	Auth                         *auth.Store
 }
+
 type Project struct {
 	Name                string
 	Total, Active, Done int
@@ -50,6 +53,13 @@ type Column struct {
 }
 type Page struct {
 	AdminPage                         bool
+	AdminSection                      string
+	User                              auth.User
+	Perms                             auth.Permissions
+	CSRF                              string
+	TasksWritable                     bool
+	Publish                           workspace.PublishStatus
+	EditableProjects                  []string
 	Focus                             []workspace.Task
 	Snapshot                          workspace.Snapshot
 	View, Query, System, Owner, State string
@@ -92,8 +102,61 @@ func (p Page) Link(values ...string) string {
 	}
 	return "/?" + q.Encode()
 }
-func data(s workspace.Snapshot, q url.Values) Page {
-	p := Page{Snapshot: s, View: q.Get("view"), Query: q.Get("q"), System: q.Get("project"), Owner: q.Get("owner"), State: q.Get("state"), Sections: workspace.SectionNames}
+
+func (p Page) CanMoveTask(t workspace.Task) bool {
+	if !p.TasksWritable {
+		return false
+	}
+	if !p.Perms.CanMoveTasks(t.System) {
+		return false
+	}
+	if t.State == "active" {
+		return p.Perms.CanTransferActiveClaim(t.Owner)
+	}
+	return true
+}
+
+func (p Page) CanEditTask(t workspace.Task) bool {
+	return p.TasksWritable && p.Perms.CanEditTasks(t.System)
+}
+
+func (p Page) CanEditDetail() bool {
+	return p.Detail != nil && p.CanEditTask(*p.Detail)
+}
+
+func (p Page) CanMoveDetail() bool {
+	return p.Detail != nil && p.CanMoveTask(*p.Detail)
+}
+
+func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snapshot {
+	if perms.User.IsAdmin || perms.AllProjects {
+		return s
+	}
+	out := s
+	out.Tasks = make([]workspace.Task, 0, len(s.Tasks))
+	for _, t := range s.Tasks {
+		if perms.CanViewProject(t.System) {
+			out.Tasks = append(out.Tasks, t)
+		}
+	}
+	// Do not expose global Git commit subjects to users with restricted project visibility.
+	out.Commits = []workspace.Commit{}
+	return out
+}
+
+func data(s workspace.Snapshot, q url.Values, perms auth.Permissions) Page {
+	filtered := filterSnapshot(s, perms)
+	p := Page{
+		User:     perms.User,
+		Perms:    perms,
+		Snapshot: filtered,
+		View:     q.Get("view"),
+		Query:    q.Get("q"),
+		System:   q.Get("project"),
+		Owner:    q.Get("owner"),
+		State:    q.Get("state"),
+		Sections: workspace.SectionNames,
+	}
 	switch p.View {
 	case "board", "projects", "activity", "workflow":
 	default:
@@ -107,9 +170,11 @@ func data(s workspace.Snapshot, q url.Values) Page {
 	}
 	groups := map[string]*Project{}
 	owners := map[string]int{}
-	for _, t := range s.Tasks {
+	knownProjects := []string{}
+	for _, t := range filtered.Tasks {
 		if groups[t.System] == nil {
 			groups[t.System] = &Project{Name: t.System}
+			knownProjects = append(knownProjects, t.System)
 		}
 		g := groups[t.System]
 		g.Total++
@@ -183,6 +248,7 @@ func data(s workspace.Snapshot, q url.Values) Page {
 		}
 	}
 	p.Shown = len(p.Tasks)
+	p.EditableProjects = perms.EditableProjects(knownProjects)
 	return p
 }
 
@@ -244,7 +310,17 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			err := markdown.Markdown(s).Render(context.Background(), &b)
 			return template.HTML(b.String()), err
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "workflow.html")
+		"join": strings.Join,
+		"allowedTransitions": func(state string) []string {
+			out := []string{}
+			for _, s := range workspace.States {
+				if s != state && workspace.AllowedTransition(state, s) {
+					out = append(out, s)
+				}
+			}
+			return out
+		},
+	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html")
 	if err != nil {
 		return nil, err
 	}
@@ -254,43 +330,94 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 	}
 	secret := hex.EncodeToString(key[:])
 	password := secret
-	if cfg.Documents != nil {
+	if cfg.AdminPassword != "" || cfg.SessionSecret != "" {
 		if len(cfg.AdminPassword) < 24 || len(cfg.SessionSecret) < 32 || subtle.ConstantTimeCompare([]byte(cfg.AdminPassword), []byte(cfg.SessionSecret)) == 1 {
 			return nil, fmt.Errorf("admin needs distinct private password (24+ characters) and session secret (32+ characters)")
 		}
 		password = cfg.AdminPassword
 		secret = cfg.SessionSecret
 	}
+
+	store := cfg.Auth
+	if store == nil {
+		store, err = auth.Open(":memory:")
+		if err != nil {
+			return nil, err
+		}
+		if cfg.AdminPassword != "" {
+			if _, err := store.EnsureBootstrapAdmin(context.Background(), "admin", cfg.AdminPassword); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	hub := NewWSHub(store)
+	watcher.OnChange = hub.NotifySnapshotChange
+	limiter := auth.NewRateLimiter(5*time.Minute, 10, 30)
+	cookieSecure := publicOrigin != nil
+
 	siteURL := "http://" + cfg.Addr
 	if publicOrigin != nil {
 		siteURL = publicOrigin.String()
 	}
-	app := pubengine.New(pubengine.SiteConfig{Name: "ProjEngine", Addr: cfg.Addr, URL: siteURL, CookieSecure: publicOrigin != nil, DatabasePath: ":memory:", AdminPassword: password, SessionSecret: secret, AnalyticsEnabled: false}, adminViews(templates, cfg.Documents != nil), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
-		mount(a.Echo, watcher, templates)
-		mountAdmin(a.Echo, templates, cfg.Documents, watcher.Published != nil)
+	app := pubengine.New(pubengine.SiteConfig{
+		Name:             "ProjEngine",
+		Addr:             cfg.Addr,
+		URL:              siteURL,
+		CookieSecure:     cookieSecure,
+		DatabasePath:     ":memory:",
+		AdminPassword:    password,
+		SessionSecret:    secret,
+		AnalyticsEnabled: false,
+	}, adminViews(templates), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
+		mountAuth(a.Echo, templates, store, hub, limiter, cookieSecure)
+		mount(a.Echo, watcher, cfg.Documents, templates, store, hub, publicOrigin)
+		mountAdmin(a.Echo, templates, watcher, cfg.Documents, store, hub)
+		mountTeamAdmin(a.Echo, store, hub)
+		mountTasks(a.Echo, watcher, cfg.Documents, store, hub)
+		if a.Echo.Server != nil {
+			a.Echo.Server.RegisterOnShutdown(hub.CloseAll)
+		}
 	}))
 	// Register before PubEngine middleware, protecting redirects and all built-in routes too.
 	app.Echo.Pre(safety(cfg.Hosts, publicOrigin))
 	return app, nil
 }
 
-func mount(e *echo.Echo, w *workspace.Watcher, t *template.Template) {
-	render := func(name string) echo.HandlerFunc {
+func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *template.Template, store *auth.Store, hub *WSHub, publicOrigin *url.URL) {
+	render := func(name string, api bool) echo.HandlerFunc {
 		return func(c echo.Context) error {
+			perms, _, _, ok := authenticateRequest(c, store)
+			if !ok {
+				if api {
+					return c.String(http.StatusUnauthorized, "Sign in required")
+				}
+				return c.Redirect(http.StatusFound, "/login/?next="+url.QueryEscape(c.Request().URL.RequestURI()))
+			}
 			if len(c.Request().URL.RawQuery) > 4096 {
 				return c.String(414, "Query too long")
 			}
+			p := data(w.Snapshot(), c.QueryParams(), perms)
+			p.CSRF = pubengine.CsrfToken(c)
+			p.TasksWritable = docs != nil && docs.TasksWritable()
+			p.Publish = docs.PublishStatus(c.Request().Context(), w.Published)
 			var b bytes.Buffer
-			if err := t.ExecuteTemplate(&b, name, data(w.Snapshot(), c.QueryParams())); err != nil {
+			if err := t.ExecuteTemplate(&b, name, p); err != nil {
 				return err
 			}
 			return c.HTMLBlob(200, b.Bytes())
 		}
 	}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		e.Add(method, "/", render("page"))
-		e.Add(method, "/api/view/", render("workspace"))
-		e.Add(method, "/api/snapshot/", func(c echo.Context) error { return c.JSON(200, w.Snapshot()) })
+		e.Add(method, "/", render("page", false))
+		e.Add(method, "/api/view/", render("workspace", true))
+		e.Add(method, "/api/snapshot/", func(c echo.Context) error {
+			perms, _, _, ok := authenticateRequest(c, store)
+			if !ok {
+				return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			}
+			return c.JSON(200, filterSnapshot(w.Snapshot(), perms))
+		})
 		e.Add(method, "/healthz/", func(c echo.Context) error {
 			if !w.Snapshot().Available {
 				return c.JSON(503, map[string]string{"status": "source unavailable"})
@@ -298,10 +425,19 @@ func mount(e *echo.Echo, w *workspace.Watcher, t *template.Template) {
 			return c.JSON(200, map[string]string{"status": "ok"})
 		})
 	}
+	e.GET("/api/ws/", hub.Handle(publicOrigin))
+
 	assetFS, _ := fs.Sub(files, "assets")
-	for _, name := range []string{"style.css", "theme.js", "app.js", "editor.js", "favicon.svg"} {
+	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg"} {
 		body, _ := fs.ReadFile(assetFS, name)
-		kind := map[string]string{"style.css": "text/css; charset=utf-8", "theme.js": "text/javascript; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "editor.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml"}[name]
+		kind := map[string]string{
+			"style.css":     "text/css; charset=utf-8",
+			"theme.js":      "text/javascript; charset=utf-8",
+			"talkdom-ws.js": "text/javascript; charset=utf-8",
+			"app.js":        "text/javascript; charset=utf-8",
+			"editor.js":     "text/javascript; charset=utf-8",
+			"favicon.svg":   "image/svg+xml",
+		}[name]
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
 		}
@@ -332,9 +468,35 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 	for _, h := range hosts {
 		allowed[strings.ToLower(h)] = true
 	}
-	paths := map[string]bool{"/": true, "/api/view/": true, "/api/snapshot/": true, "/healthz/": true, "/public/talkdom.js": true, "/public/theme.js": true, "/public/app.js": true, "/public/style.css": true, "/public/favicon.svg": true, "/public/editor.js": true, "/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true, "/admin/save/": true, "/admin/preview/": true}
+	paths := map[string]bool{
+		"/": true, "/login/": true, "/logout/": true,
+		"/api/view/": true, "/api/snapshot/": true, "/api/ws/": true,
+		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
+		"/healthz/": true,
+		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
+		"/public/app.js": true, "/public/style.css": true, "/public/favicon.svg": true, "/public/editor.js": true,
+		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
+		"/admin/save/": true, "/admin/preview/": true,
+		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
+		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
+	}
+	postOnly := map[string]bool{
+		"/logout/": true, "/admin/login/": true, "/admin/logout/": true,
+		"/admin/save/": true, "/admin/preview/": true,
+		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
+		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
+		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
+	}
+	getAndPost := map[string]bool{
+		"/login/": true, "/api/tasks/": true,
+	}
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
+			path := c.Request().URL.Path
+			// Keep Echo's Gzip middleware from wrapping WebSocket upgrade hijacking.
+			if path == "/api/ws/" {
+				c.Request().Header.Del("Accept-Encoding")
+			}
 			c.Response().Before(func() {
 				h := c.Response().Header()
 				h.Set("Cache-Control", "no-store")
@@ -357,32 +519,29 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 			if err != nil || ipErr != nil || !(ip.IsPrivate() || ip.IsLoopback()) {
 				return c.String(403, "Private network access only")
 			}
-			if !paths[c.Request().URL.Path] {
+			if !paths[path] {
 				return c.String(404, "Not found")
 			}
-			writePath := map[string]bool{"/admin/login/": true, "/admin/logout/": true, "/admin/save/": true, "/admin/preview/": true}[c.Request().URL.Path]
-			if publicOrigin != nil && strings.HasPrefix(c.Request().URL.Path, "/admin/") && c.Request().Host != publicOrigin.Host {
-				if !writePath && (c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead) {
+			method := c.Request().Method
+			isWrite := postOnly[path] || (getAndPost[path] && method == http.MethodPost)
+			// Redirect all non-health routes to PublicOrigin when configured so Secure cookies work everywhere.
+			if publicOrigin != nil && path != "/healthz/" && c.Request().Host != publicOrigin.Host {
+				if !isWrite && (method == http.MethodGet || method == http.MethodHead) {
 					return c.Redirect(http.StatusFound, publicOrigin.String()+c.Request().URL.RequestURI())
 				}
-				return c.String(403, "Use the configured admin origin")
+				return c.String(403, "Use the configured public origin")
 			}
-			if c.Request().Method == http.MethodPost && writePath {
-				origin, err := url.Parse(c.Request().Header.Get("Origin"))
-				scheme := "http"
-				if c.Request().TLS != nil {
-					scheme = "https"
-				}
-				if publicOrigin != nil {
-					scheme = publicOrigin.Scheme
-				}
-				if err != nil || origin.Host != c.Request().Host || origin.Scheme != scheme || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+			if method == http.MethodPost && (postOnly[path] || getAndPost[path]) {
+				if !sameOriginRequest(c.Request(), publicOrigin) {
 					return c.String(403, "Same-origin form submission required")
 				}
-			} else if c.Request().Method != http.MethodGet && c.Request().Method != http.MethodHead || writePath {
-				c.Response().Header().Set("Allow", "GET, HEAD")
-				if writePath {
+			} else if method != http.MethodGet && method != http.MethodHead || postOnly[path] {
+				if postOnly[path] {
 					c.Response().Header().Set("Allow", "POST")
+				} else if getAndPost[path] {
+					c.Response().Header().Set("Allow", "GET, HEAD, POST")
+				} else {
+					c.Response().Header().Set("Allow", "GET, HEAD")
 				}
 				return c.String(405, "Method not allowed")
 			}

@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/a-h/templ v0.3.1020
+	github.com/coder/websocket v1.8.14
 	github.com/eringen/pubengine v0.7.0
 	github.com/labstack/echo/v4 v4.16.0
 	golang.org/x/crypto v0.57.0

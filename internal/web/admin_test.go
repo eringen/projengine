@@ -69,7 +69,7 @@ func verifyAdminAuthenticationAndSaving(t *testing.T, proxied bool) {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if req.Response != nil {
 				for _, cookie := range req.Response.Cookies() {
-					if cookie.Name == "admin_session" {
+					if cookie.Name == sessionCookieName {
 						if !cookie.Secure {
 							return fmt.Errorf("proxy session cookie lacks Secure")
 						}
@@ -126,7 +126,7 @@ func verifyAdminAuthenticationAndSaving(t *testing.T, proxied bool) {
 		}
 	}
 	body := read(resp)
-	if resp.StatusCode != 200 || !strings.Contains(body, "Admin password") || strings.Contains(body, "# Original") {
+	if resp.StatusCode != 200 || !strings.Contains(body, `id="login-username"`) || strings.Contains(body, "# Original") {
 		t.Fatal("unauthenticated admin page leaked file")
 	}
 	csrfRE := regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
@@ -150,9 +150,9 @@ func verifyAdminAuthenticationAndSaving(t *testing.T, proxied bool) {
 	if resp.StatusCode != 401 {
 		t.Fatal("unauthenticated write allowed")
 	}
-	resp = post("/admin/login/", url.Values{"_csrf": {csrf}, "password": {"test-admin-password-long-enough"}}, base)
+	resp = post("/admin/login/", url.Values{"_csrf": {csrf}, "username": {"admin"}, "password": {"test-admin-password-long-enough"}}, base)
 	body = read(resp)
-	if !strings.Contains(body, "Choose an instruction to edit") {
+	if resp.StatusCode != 200 || !strings.Contains(body, "Choose an instruction to edit") {
 		t.Fatalf("login failed: %d", resp.StatusCode)
 	}
 	if proxied {

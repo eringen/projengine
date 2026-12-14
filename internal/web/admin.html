@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="csrf-token" content="{{.CSRF}}">
   <meta name="color-scheme" content="dark light">
-  <title>Instructions &amp; rules · ProjEngine</title>
+  <title>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}} · ProjEngine</title>
   <script src="/public/theme.js"></script>
   <link rel="icon" href="/public/favicon.svg"><link rel="stylesheet" href="/public/style.css">
   <script defer src="/public/talkdom.js"></script><script defer src="/public/editor.js"></script>
@@ -13,55 +13,175 @@
 <div class="app-shell">
   {{template "sidebar" .}}
   <div class="main-shell">
-    <header class="topbar"><span>Workspace <span class="slash">/</span> <strong>{{if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}}</strong></span>
-      <div class="topbar-right">{{template "theme-picker" .}}{{if .Authenticated}}<form action="/admin/logout/" method="post"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="secondary-button" type="submit">Sign out</button></form>{{end}}</div>
+    <header class="topbar"><span>Workspace <span class="slash">/</span> <strong>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}}</strong></span>
+      <div class="topbar-right">{{template "theme-picker" .}}<span class="user-badge" title="{{.User.Username}}">{{.User.DisplayName}}</span><form action="/logout/" method="post" class="inline-form"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="secondary-button topbar-signout" type="submit">Sign out</button></form></div>
     </header>
     <main class="workspace-content admin-content">
-      <div class="page-heading"><div><p class="eyebrow">WORKSPACE / {{if eq .Section "records"}}REFERENCE{{else}}HUMAN GUIDANCE{{end}}</p><h1>{{if eq .Section "records"}}The record of the work.{{else}}Shape how the agents work.{{end}}</h1><p class="intro">{{if eq .Section "records"}}Browse agent-created tasks, notes, and history. These records are read-only.{{else}}Your preferences, shared rules, and workflow instructions, together.{{end}}</p></div></div>
-      {{if not .Authenticated}}
-      <section class="login-panel panel">
-        <span class="project-icon">▤</span><h2>Workspace administration</h2>
-        {{if .Enabled}}<p>Sign in to edit human guidance and browse agent records.</p>
-        <form action="/admin/login/" method="post"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-          <label for="admin-password">Admin password</label><input id="admin-password" name="password" type="password" required autocomplete="current-password" autofocus>
-          {{if .ErrorMessage}}<p class="form-error" role="alert">{{.ErrorMessage}}</p>{{end}}
-          <button class="primary-button" type="submit">Sign in →</button>
-        </form><p class="panel-note">The password is stored in the server’s private ProjEngine configuration.</p>
-        {{else}}<p>Admin access has not been configured. Set the admin password and session secret files when starting the service.</p>{{end}}
-      </section>
-      {{else}}
-      {{if .PublishedView}}<p class="panel-note">These documents come from the working copy, including local drafts. They may lag behind the published task board while a writer is active. Retry saving when the active writer has finished.</p>{{end}}
-      <div class="document-tabs" role="navigation" aria-label="Document collections">
+      <div class="page-heading"><div><p class="eyebrow">WORKSPACE / {{if eq .Section "team"}}ACCESS CONTROL{{else if eq .Section "records"}}REFERENCE{{else}}HUMAN GUIDANCE{{end}}</p><h1>{{if eq .Section "team"}}Teams, users &amp; permissions.{{else if eq .Section "records"}}The record of the work.{{else}}Shape how the agents work.{{end}}</h1><p class="intro">{{if eq .Section "team"}}Manage accounts, assign project access by team, and grant or revoke instruction editing.{{else if eq .Section "records"}}Browse agent-created tasks, notes, and history. These records are read-only.{{else}}Your preferences, shared rules, and workflow instructions, together.{{end}}</p></div></div>
+      <div class="document-tabs" role="navigation" aria-label="Workspace administration">
         <a href="/admin/" {{if eq .Section "guidance"}}aria-current="page" class="is-current"{{end}}>Instructions &amp; rules <span>{{.GuidanceCount}}</span></a>
         <a href="/admin/?section=records" {{if eq .Section "records"}}aria-current="page" class="is-current"{{end}}>Agent records <span>{{.RecordsCount}}</span><small>Read-only</small></a>
+        {{if .User.IsAdmin}}<a href="/admin/?section=team" {{if eq .Section "team"}}aria-current="page" class="is-current"{{end}}>Teams &amp; users</a>{{end}}
       </div>
+      {{if .Notice}}<div class="save-status" role="status">{{.Notice}}</div>{{end}}
+      {{if .ErrorMessage}}<p class="form-error" role="alert">{{.ErrorMessage}}</p>{{end}}
+
+      {{if eq .Section "team"}}
+      <div class="team-admin-grid">
+        <section class="panel">
+          <div class="section-heading"><h2>Users <span class="count">{{len .Users}}</span></h2><span class="muted">Revocations apply on the next request</span></div>
+          <form action="/admin/users/create/" method="post" class="admin-inline-form">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            <div class="form-row-grid">
+              <label>Username<input name="username" type="text" required placeholder="alice" autocomplete="off"></label>
+              <label>Display name<input name="display_name" type="text" placeholder="Alice"></label>
+              <label>Password (8+ chars)<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+            </div>
+            <div class="checkbox-row">
+              <label class="check-label"><input type="checkbox" name="can_edit_instructions" value="1"> Can edit instructions</label>
+              <label class="check-label"><input type="checkbox" name="is_admin" value="1"> Administrator</label>
+              <button type="submit" class="primary-button">Create user</button>
+            </div>
+          </form>
+          <div class="user-list">
+            {{range .Users}}
+            <div class="user-row" data-user-row="{{.Username}}">
+              <form action="/admin/users/update/" method="post" class="user-edit-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="user_id" value="{{.ID}}">
+                <div class="user-row-head">
+                  <div><strong>{{.DisplayName}}</strong> <code class="user-handle">{{.Username}}</code>{{if .Disabled}} <span class="pill">Disabled</span>{{end}}</div>
+                  <button type="submit" class="secondary-button">Save user</button>
+                </div>
+                <div class="user-row-controls">
+                  <input type="hidden" name="display_name" value="{{.DisplayName}}">
+                  <label class="check-label"><input type="checkbox" name="can_edit_instructions" value="1" {{if .CanEditInstructions}}checked{{end}}> Edit instructions</label>
+                  <label class="check-label"><input type="checkbox" name="is_admin" value="1" {{if .IsAdmin}}checked{{end}}> Admin</label>
+                  <label class="check-label"><input type="checkbox" name="disabled" value="1" {{if .Disabled}}checked{{end}}> Disabled</label>
+                </div>
+              </form>
+              <div class="user-row-secondary">
+                <form action="/admin/users/password/" method="post" class="mini-inline-form">
+                  <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="user_id" value="{{.ID}}">
+                  <input name="password" type="password" minlength="8" required placeholder="New password…" aria-label="New password for {{.Username}}">
+                  <button type="submit" class="secondary-button">Reset password</button>
+                </form>
+                <form action="/admin/users/delete/" method="post" class="mini-inline-form">
+                  <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="user_id" value="{{.ID}}">
+                  <button type="submit" class="secondary-button">Delete</button>
+                </form>
+              </div>
+            </div>
+            {{end}}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading"><h2>Teams &amp; project grants <span class="count">{{len .Teams}}</span></h2><span class="muted">Multi-team permissions union</span></div>
+          <form action="/admin/teams/create/" method="post" class="admin-inline-form">
+            <input type="hidden" name="_csrf" value="{{.CSRF}}">
+            <div class="form-row-grid two-col">
+              <label>Team name<input name="name" type="text" required placeholder="Platform"></label>
+              <label>Description<input name="description" type="text" placeholder="Core project contributors"></label>
+            </div>
+            <div class="checkbox-row"><button type="submit" class="primary-button">Create team</button></div>
+          </form>
+          <div class="team-list">
+            {{range $team := .Teams}}
+            <article class="team-card" data-team-card="{{$team.Name}}">
+              <div class="team-card-head">
+                <div><h3>{{$team.Name}}</h3>{{if $team.Description}}<p class="muted">{{$team.Description}}</p>{{end}}</div>
+                <form action="/admin/teams/delete/" method="post">
+                  <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="team_id" value="{{$team.ID}}">
+                  <button type="submit" class="secondary-button">Delete team</button>
+                </form>
+              </div>
+              <div class="team-subsection">
+                <h4>Members</h4>
+                <div class="chip-list">
+                  {{range $team.Members}}
+                  <form action="/admin/teams/member/" method="post" class="member-chip">
+                    <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="team_id" value="{{$team.ID}}">
+                    <input type="hidden" name="user_id" value="{{.ID}}">
+                    <input type="hidden" name="action" value="remove">
+                    <span>{{.Username}}</span>
+                    <button type="submit" aria-label="Remove {{.Username}}">×</button>
+                  </form>
+                  {{else}}<span class="muted">No members yet.</span>{{end}}
+                </div>
+                <form action="/admin/teams/member/" method="post" class="mini-inline-form">
+                  <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="team_id" value="{{$team.ID}}">
+                  <input type="hidden" name="action" value="add">
+                  <select name="user_id" aria-label="Select user to add to {{$team.Name}}">
+                    {{range $.Users}}<option value="{{.ID}}">{{.Username}} ({{.DisplayName}})</option>{{end}}
+                  </select>
+                  <button type="submit" class="secondary-button">Add member</button>
+                </form>
+              </div>
+              <div class="team-subsection">
+                <h4>Project permissions</h4>
+                {{range $team.Grants}}
+                <div class="grant-row">
+                  <code>{{.Project}}</code>
+                  <span class="grant-flags">{{if .CanView}}view{{end}}{{if .CanEditTasks}} · edit{{end}}{{if .CanMoveTasks}} · move{{end}}</span>
+                  <form action="/admin/teams/grant/" method="post">
+                    <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="team_id" value="{{$team.ID}}">
+                    <input type="hidden" name="project" value="{{.Project}}">
+                    <input type="hidden" name="action" value="remove">
+                    <button type="submit" class="secondary-button">Revoke</button>
+                  </form>
+                </div>
+                {{else}}<p class="muted">No projects assigned yet.</p>{{end}}
+                <form action="/admin/teams/grant/" method="post" class="grant-add-form">
+                  <input type="hidden" name="_csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="team_id" value="{{$team.ID}}">
+                  <input type="hidden" name="action" value="save">
+                  <input name="project" type="text" required placeholder="project slug or *" list="known-projects-list" aria-label="Project slug for {{$team.Name}}">
+                  <label class="check-label"><input type="checkbox" name="can_view" value="1" checked> View</label>
+                  <label class="check-label"><input type="checkbox" name="can_edit_tasks" value="1"> Edit tasks</label>
+                  <label class="check-label"><input type="checkbox" name="can_move_tasks" value="1"> Move cards</label>
+                  <button type="submit" class="secondary-button">Save grant</button>
+                </form>
+              </div>
+            </article>
+            {{else}}<p class="empty">Create a team to scope project visibility and task permissions.</p>{{end}}
+          </div>
+          <datalist id="known-projects-list">{{range .KnownProjects}}<option value="{{.}}"></option>{{end}}<option value="*"></option></datalist>
+        </section>
+      </div>
+      {{else}}
       <div class="documents-layout">
         <aside class="document-browser panel" aria-label="{{if eq .Section "records"}}Agent records{{else}}Human guidance{{end}}">
-          <div class="section-heading"><h2>{{if eq .Section "records"}}Agent records{{else}}Editable guidance{{end}}</h2><span class="count">{{len .Documents}}</span></div>
+          <div class="section-heading"><h2>{{if eq .Section "records"}}Agent records{{else}}Workspace guidance{{end}}</h2><span class="count">{{len .Documents}}</span></div>
           <form action="/admin/" method="get" class="document-search"><input type="hidden" name="section" value="{{.Section}}"><label class="sr-only" for="document-query">Filter files</label><input id="document-query" name="q" value="{{.Filter}}" type="search" placeholder="{{if eq .Section "records"}}Search agent records…{{else}}Find an instruction…{{end}}">{{if .Document}}<input type="hidden" name="file" value="{{.Document.Path}}">{{end}}<button type="submit" class="secondary-button">Find</button></form>
           <nav class="document-list" aria-label="Files">
-          {{range .Groups}}<div class="document-group"><h3>{{.Name}}</h3>{{range .Documents}}<a href="/admin/?file={{urlquery .Path}}" {{if and $.Document (eq $.Document.Path .Path)}}class="current-file" aria-current="page"{{end}}><span aria-hidden="true">▤</span><span><strong>{{if .Editable}}{{.Title}}{{else}}{{.Path}}{{end}}</strong><small>{{if .Editable}}{{.Path}}{{else}}Read-only{{end}}</small></span></a>{{end}}</div>{{else}}<p class="empty">No documents match in this collection.</p>{{end}}
+          {{range .Groups}}<div class="document-group"><h3>{{.Name}}</h3>{{range .Documents}}<a href="/admin/?file={{urlquery .Path}}" {{if and $.Document (eq $.Document.Path .Path)}}class="current-file" aria-current="page"{{end}}><span aria-hidden="true">▤</span><span><strong>{{if eq .Section "guidance"}}{{.Title}}{{else}}{{.Path}}{{end}}</strong><small>{{if eq .Section "guidance"}}{{.Path}}{{else}}Read-only{{end}}</small></span></a>{{end}}</div>{{else}}<p class="empty">No documents match in this collection.</p>{{end}}
           </nav>
           {{if eq .Section "guidance"}}<p class="panel-note">Task records, handoffs, and history are grouped under Agent records.</p>{{end}}
         </aside>
         <section class="editor-panel panel" aria-label="{{if eq .Section "records"}}Read-only document{{else}}Markdown editor{{end}}">
         {{if .Document}}
-          <div class="editor-heading"><div><p class="eyebrow">{{if .Document.Editable}}HUMAN GUIDANCE{{else}}AGENT RECORD · READ-ONLY{{end}}</p><h2 id="document-title">{{.Document.Title}}</h2><p class="document-path">{{.Document.Path}}</p>{{if .Document.Summary}}<p class="document-summary">{{.Document.Summary}}</p>{{end}}</div><a href="/admin/raw/?file={{urlquery .Document.Path}}" target="_blank" rel="noopener" class="text-link">Open raw ↗</a></div>
+          <div class="editor-heading"><div><p class="eyebrow">{{if .Document.Editable}}HUMAN GUIDANCE{{else if eq .Document.Section "guidance"}}HUMAN GUIDANCE · READ-ONLY{{else}}AGENT RECORD · READ-ONLY{{end}}</p><h2 id="document-title">{{.Document.Title}}</h2><p class="document-path">{{.Document.Path}}</p>{{if .Document.Summary}}<p class="document-summary">{{.Document.Summary}}</p>{{end}}</div><a href="/admin/raw/?file={{urlquery .Document.Path}}" target="_blank" rel="noopener" class="text-link">Open raw ↗</a></div>
           {{if .Document.Editable}}
           <form id="editor" receiver="editor" action="/admin/save/" method="post" sender-submit="editor save: now" data-unsaved="{{if .ErrorMessage}}true{{else}}false{{end}}">
             <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="file" value="{{.Document.Path}}"><input type="hidden" name="revision" value="{{.Document.Revision}}">
             <div class="editor-actions"><span id="draft-status" class="draft-status">{{if .ErrorMessage}}Unsaved changes{{else}}Saved version{{end}}</span><button type="button" class="secondary-button" sender="preview post: /admin/preview/ with: editor apply: inner">Refresh preview</button><button type="submit" id="save-document" class="primary-button">Save changes</button></div>
             <div id="save-status" class="save-status {{if .ErrorMessage}}has-error{{end}}" role="status" aria-live="polite">{{if .ErrorMessage}}{{.ErrorMessage}}{{else}}{{.Notice}}{{end}}</div>
             <div class="editor-panes"><section><label for="markdown-source" class="pane-label">Markdown source</label><textarea id="markdown-source" name="content" spellcheck="false" aria-describedby="editor-help">{{.Document.Content}}</textarea></section><section><h3 class="pane-label">Rendered preview</h3><div id="markdown-preview" class="prose markdown-preview" receiver="preview" accepts="inner">{{md .Document.Content}}</div></section></div>
-            <p id="editor-help" class="panel-note">Save when you’re ready. Your changes are backed up and protected from conflicting edits. Saves remain pending Git review and sync.</p>
+            <p id="editor-help" class="panel-note">{{if .PublishedView}}Saves update the local working copy and remain backed up. {{end}}Your changes are protected from conflicting edits and remain pending Git review and sync.</p>
           </form>
           {{else}}
-          <div class="record-notice">Maintained by the agents. Available here for reference.</div>
-          {{if .ErrorMessage}}<p class="form-error" role="alert">{{.ErrorMessage}}</p>{{end}}
+          <div class="record-notice">{{if eq .Document.Section "guidance"}}You have read-only access to instructions. Ask an administrator to grant instruction editing.{{else}}Maintained as a task or agent record. Available here for reference.{{end}}</div>
           <div id="record-view" class="prose record-content">{{md .Document.Content}}</div>
           <details class="record-source"><summary>View Markdown source</summary><pre>{{.Document.Content}}</pre></details>
           {{end}}
-        {{else}}<div class="document-empty"><span>▤</span><h2>{{if eq .Section "records"}}Choose a record to read{{else}}Choose an instruction to edit{{end}}</h2><p>{{if eq .Section "records"}}Agent notes and history are kept separate from your editable guidance.{{else}}Start with your working preferences, shared agent rules, or workflow guidance.{{end}}</p>{{if .ErrorMessage}}<p class="form-error" role="alert">{{.ErrorMessage}}</p>{{end}}</div>{{end}}
+        {{else}}<div class="document-empty"><span>▤</span><h2>{{if eq .Section "records"}}Choose a record to read{{else}}Choose an instruction to {{if .CanEditInstructions}}edit{{else}}read{{end}}{{end}}</h2><p>{{if eq .Section "records"}}Agent notes and history are kept separate from your editable guidance.{{else}}Start with your working preferences, shared agent rules, or workflow guidance.{{end}}</p></div>{{end}}
         </section>
       </div>
       {{end}}

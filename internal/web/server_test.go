@@ -5,16 +5,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/eringen/projengine/internal/auth"
 	"github.com/eringen/projengine/internal/workspace"
 	"github.com/labstack/echo/v4"
-	"net/http/httptest"
 )
 
 func TestProxyOriginGuard(t *testing.T) {
@@ -36,7 +39,8 @@ func TestProxyOriginGuard(t *testing.T) {
 		{"direct http still works", "dashboard.test", "http://dashboard.test", "192.168.1.2:1234", "POST", "/admin/save/", false, 200},
 		{"public peer rejected", "dashboard.test", "https://dashboard.test", "203.0.113.8:1234", "POST", "/admin/save/", true, 403},
 		{"unknown host rejected", "evil.test", "https://evil.test", "192.168.1.2:1234", "GET", "/", true, 403},
-		{"local dashboard", "localhost:8092", "", "127.0.0.1:1234", "GET", "/", true, 200},
+		{"local dashboard redirects", "localhost:8092", "", "127.0.0.1:1234", "GET", "/", true, 302},
+		{"local healthz stays direct", "localhost:8092", "", "127.0.0.1:1234", "GET", "/healthz/", true, 200},
 		{"local admin redirects", "localhost:8092", "", "127.0.0.1:1234", "GET", "/admin/?file=README.md", true, 302},
 		{"local admin write rejected", "localhost:8092", "http://localhost:8092", "127.0.0.1:1234", "POST", "/admin/save/", true, 403},
 	} {
@@ -56,8 +60,8 @@ func TestProxyOriginGuard(t *testing.T) {
 			if err != nil || rec.Code != tc.want {
 				t.Fatalf("got %d, %v; want %d", rec.Code, err, tc.want)
 			}
-			if tc.want == 302 && rec.Header().Get("Location") != "https://dashboard.test/admin/?file=README.md" {
-				t.Fatal("canonical redirect lost the document path")
+			if tc.want == 302 && rec.Header().Get("Location") != "https://dashboard.test"+tc.path {
+				t.Fatalf("canonical redirect lost path: got %q", rec.Header().Get("Location"))
 			}
 		})
 	}
@@ -143,7 +147,12 @@ Working
 	}
 	addr := l.Addr().String()
 	l.Close()
-	app, err := New(Config{Addr: addr, Hosts: []string{"127.0.0.1"}}, w)
+	app, err := New(Config{
+		Addr:          addr,
+		Hosts:         []string{"127.0.0.1"},
+		AdminPassword: "test-admin-password-long-enough",
+		SessionSecret: "test-session-secret-separate-and-long-enough",
+	}, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,10 +165,15 @@ Working
 			t.Error(err)
 		}
 	}()
-	client := &http.Client{Timeout: time.Second}
+	noRedirect := &http.Client{
+		Timeout: time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	ready := false
 	for i := 0; i < 100; i++ {
-		resp, err := client.Get("http://" + addr + "/healthz/")
+		resp, err := noRedirect.Get("http://" + addr + "/healthz/")
 		if err == nil {
 			resp.Body.Close()
 			ready = true
@@ -170,7 +184,61 @@ Working
 	if !ready {
 		t.Fatal("server did not start")
 	}
-	for _, path := range []string{"/?task=safe", "/admin/", "/api/view/?view=board", "/api/snapshot/", "/public/talkdom.js", "/public/theme.js", "/public/app.js", "/public/style.css"} {
+
+	// Verify signed-out protection before logging in.
+	for _, path := range []string{"/", "/?task=safe", "/admin/"} {
+		resp, err := noRedirect.Get("http://" + addr + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login/") {
+			t.Fatalf("signed-out %s: got %d location %q", path, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	for _, path := range []string{"/api/view/?view=board", "/api/snapshot/", "/api/tasks/?id=safe"} {
+		resp, err := noRedirect.Get("http://" + addr + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("signed-out %s: got %d, want 401", path, resp.StatusCode)
+		}
+	}
+
+	// Sign in via /login/ with CSRF and same-origin headers.
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Timeout: time.Second, Jar: jar}
+	loginPageResp, err := client.Get("http://" + addr + "/login/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginBody, _ := io.ReadAll(loginPageResp.Body)
+	loginPageResp.Body.Close()
+	if loginPageResp.StatusCode != 200 || !strings.Contains(string(loginBody), `id="login-username"`) {
+		t.Fatalf("login page failed: %d", loginPageResp.StatusCode)
+	}
+	csrfRE := regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
+	csrf := csrfRE.FindStringSubmatch(string(loginBody))[1]
+	loginReq, _ := http.NewRequest("POST", "http://"+addr+"/login/", strings.NewReader(url.Values{
+		"_csrf":    {csrf},
+		"username": {"admin"},
+		"password": {"test-admin-password-long-enough"},
+	}.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginReq.Header.Set("Origin", "http://"+addr)
+	loginResp, err := client.Do(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.ReadAll(loginResp.Body)
+	loginResp.Body.Close()
+	if loginResp.StatusCode != 200 {
+		t.Fatalf("login post failed: %d", loginResp.StatusCode)
+	}
+
+	for _, path := range []string{"/?task=safe", "/admin/", "/api/view/?view=board", "/api/snapshot/", "/public/talkdom.js", "/public/talkdom-ws.js", "/public/theme.js", "/public/app.js", "/public/style.css"} {
 		resp, err := client.Get("http://" + addr + path)
 		if err != nil {
 			t.Fatal(err)
@@ -222,9 +290,25 @@ Working
 }
 
 func TestFilters(t *testing.T) {
-	snapshot := workspace.Snapshot{Tasks: []workspace.Task{{ID: "a", Title: "Ship dashboard", System: "demo", Owner: "alex", State: "active", Sections: map[string]string{"Handoff": "Browser testing"}}, {ID: "b", Title: "Other", System: "else", Owner: "sam", State: "done"}}}
-	p := data(snapshot, map[string][]string{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}})
-	if p.Shown != 1 || p.Tasks[0].ID != "a" || p.Active != 1 || p.Done != 1 {
+	snapshot := workspace.Snapshot{
+		Tasks: []workspace.Task{
+			{ID: "a", Title: "Ship dashboard", System: "demo", Owner: "alex", State: "active", Sections: map[string]string{"Handoff": "Browser testing"}},
+			{ID: "b", Title: "Other", System: "else", Owner: "sam", State: "done"},
+		},
+		Commits: []workspace.Commit{{Hash: "abc1234", Subject: "Secret commit"}},
+	}
+	adminPerms := auth.Permissions{User: auth.User{Username: "admin", IsAdmin: true}, AllProjects: true}
+	p := data(snapshot, url.Values{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}}, adminPerms)
+	if p.Shown != 1 || p.Tasks[0].ID != "a" || p.Active != 1 || p.Done != 1 || len(p.Snapshot.Commits) != 1 {
 		t.Fatal("filter or global counts wrong")
+	}
+
+	restricted := auth.Permissions{
+		User:     auth.User{Username: "alice"},
+		Projects: map[string]auth.ProjectGrant{"demo": {Project: "demo", CanView: true}},
+	}
+	rp := data(snapshot, url.Values{"task": {"b"}}, restricted)
+	if rp.Shown != 1 || rp.Done != 0 || rp.Detail != nil || len(rp.Projects) != 1 || len(rp.Snapshot.Commits) != 0 {
+		t.Fatalf("restricted visibility leaked hidden project or commits: shown=%d done=%d detail=%v projects=%d commits=%d", rp.Shown, rp.Done, rp.Detail, len(rp.Projects), len(rp.Snapshot.Commits))
 	}
 }

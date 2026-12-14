@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eringen/projengine/internal/auth"
 	"github.com/eringen/projengine/internal/web"
 	"github.com/eringen/projengine/internal/workspace"
 )
@@ -24,13 +25,15 @@ func main() {
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	addr := flag.String("listen", "127.0.0.1:8092", "Private or loopback address")
 	hosts := flag.String("hosts", "localhost,127.0.0.1", "Comma-separated allowed HTTP hostnames; listen IP is also allowed")
-	publicOrigin := flag.String("public-origin", "", "HTTPS origin of a private reverse proxy; administration uses this origin and secure cookies")
+	publicOrigin := flag.String("public-origin", "", "HTTPS origin of a private reverse proxy; login and cookies use this origin")
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatal(err)
 	}
-	passwordFile := flag.String("admin-password-file", "", "Private admin password file; enables Markdown editing")
-	sessionFile := flag.String("session-secret-file", "", "Private session signing secret file")
+	adminUser := flag.String("admin-user", "admin", "Bootstrap admin username when -admin-password-file is supplied")
+	passwordFile := flag.String("admin-password-file", "", "Private bootstrap admin password file (mode 600)")
+	sessionFile := flag.String("session-secret-file", "", "Private session signing secret file (mode 600)")
+	authDB := flag.String("auth-db", filepath.Join(userHome, ".local/state/projengine/auth.db"), "Private SQLite database for users, teams, and sessions (outside workspace)")
 	backupDir := flag.String("backup-dir", filepath.Join(userHome, ".local/state/projengine/backups"), "Private backup directory outside Workspace")
 	workspaceLock := flag.String("workspace-lock", filepath.Join(userHome, ".local/state/projengine/workspace.lock"), "Shared workspace lock")
 	queueLock := flag.String("queue-lock", "", "Existing queue lock path; defaults to <workspace>/.projengine.lock")
@@ -45,7 +48,7 @@ func main() {
 	syncStatus := flag.String("sync-status-file", "", "Optional status file from the separate Git sync service")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("ProjEngine 0.1.3")
+		fmt.Println("ProjEngine 0.2.0")
 		return
 	}
 	host, err := web.ValidateAddress(*addr)
@@ -56,8 +59,36 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	mustBeOutsideWorkspace := func(target, label string) string {
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			log.Fatal(err)
+		}
+		rel, err := filepath.Rel(path, abs)
+		if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+			log.Fatalf("%s must be outside the Workspace checkout", label)
+		}
+		return abs
+	}
+	authDBPath := mustBeOutsideWorkspace(*authDB, "auth database")
+	backup := mustBeOutsideWorkspace(*backupDir, "backups")
+	lockPath := mustBeOutsideWorkspace(*workspaceLock, "workspace lock")
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	store, err := auth.Open(authDBPath)
+	if err != nil {
+		log.Fatal("auth database: ", err)
+	}
+	defer store.Close()
+
+	for _, dir := range []string{backup, filepath.Dir(lockPath)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	watcher := workspace.NewWatcher(path)
 	watcher.SyncStatusFile = *syncStatus
 	if *publishedRepo != "" {
@@ -77,30 +108,41 @@ func main() {
 			allowed = append(allowed, h)
 		}
 	}
-	cfg := web.Config{Addr: *addr, Hosts: allowed, WorkspaceName: *workspaceName, PublicOrigin: *publicOrigin}
+	cfg := web.Config{
+		Addr:          *addr,
+		Hosts:         allowed,
+		WorkspaceName: *workspaceName,
+		PublicOrigin:  *publicOrigin,
+		Auth:          store,
+		Documents: &workspace.Documents{
+			Workspace:     path,
+			BackupDir:     backup,
+			LockFile:      lockPath,
+			QueueLockFile: *queueLock,
+			ExtraGuidance: extraGuidance,
+		},
+	}
 	if *passwordFile != "" || *sessionFile != "" {
-		cfg.AdminPassword, err = readSecret(*passwordFile)
-		if err != nil {
-			log.Fatal(err)
+		if *passwordFile != "" {
+			cfg.AdminPassword, err = readSecret(*passwordFile)
+			if err != nil {
+				log.Fatal(err)
+			}
+			if _, err := store.EnsureBootstrapAdmin(ctx, *adminUser, cfg.AdminPassword); err != nil {
+				log.Fatal("bootstrap admin: ", err)
+			}
 		}
-		cfg.SessionSecret, err = readSecret(*sessionFile)
-		if err != nil {
-			log.Fatal(err)
-		}
-		backup, err := filepath.Abs(*backupDir)
-		if err != nil {
-			log.Fatal(err)
-		}
-		relative, err := filepath.Rel(path, backup)
-		if err != nil || relative == "." || relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-			log.Fatal("backups must be outside the Workspace checkout")
-		}
-		for _, dir := range []string{backup, filepath.Dir(*workspaceLock)} {
-			if err := os.MkdirAll(dir, 0700); err != nil {
+		if *sessionFile != "" {
+			cfg.SessionSecret, err = readSecret(*sessionFile)
+			if err != nil {
 				log.Fatal(err)
 			}
 		}
-		cfg.Documents = &workspace.Documents{Workspace: path, BackupDir: backup, LockFile: *workspaceLock, QueueLockFile: *queueLock, ExtraGuidance: extraGuidance}
+	}
+	if count, err := store.UserCount(ctx); err != nil {
+		log.Fatal("auth users: ", err)
+	} else if count == 0 {
+		log.Fatal("no ProjEngine users exist yet; run `python3 scripts/init-admin.py` and start with -admin-password-file and -session-secret-file to create the first admin")
 	}
 	app, err := web.New(cfg, watcher)
 	if err != nil {
