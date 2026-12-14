@@ -2,9 +2,12 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -113,4 +116,180 @@ func TestInvalidStageIsNotAnEmptyQueue(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWatcherConcurrentRefreshLocalAndPublished(t *testing.T) {
+	gitRun := func(t *testing.T, repo string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	t.Run("local", func(t *testing.T) {
+		dir := workspace(t)
+		taskFile := filepath.Join(dir, "tasks", "active", "live.md")
+		writeVer := func(v int) {
+			content := strings.Replace(fixture("live"), "A live task", fmt.Sprintf("Task v%d", v), 1)
+			tmp := taskFile + ".tmp"
+			if err := os.WriteFile(tmp, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tmp, taskFile); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeVer(0)
+		gitRun(t, dir, "init", "-q", "-b", "main")
+		gitRun(t, dir, "config", "user.name", "Test")
+		gitRun(t, dir, "config", "user.email", "test@example.invalid")
+		gitRun(t, dir, "config", "commit.gpgsign", "false")
+		gitRun(t, dir, "add", ".")
+		gitRun(t, dir, "commit", "-qm", "initial")
+
+		w := NewWatcher(dir)
+		var cbMu sync.Mutex
+		var transitions [][2]string
+		w.SetOnChange(func(prev, next Snapshot) {
+			// Verify calling Snapshot() inside OnChange never deadlocks and matches next.
+			cur := w.Snapshot()
+			if cur.Revision != next.Revision {
+				t.Errorf("Snapshot() inside OnChange returned %s, want %s", cur.Revision, next.Revision)
+			}
+			cbMu.Lock()
+			transitions = append(transitions, [2]string{prev.Revision, next.Revision})
+			cbMu.Unlock()
+		})
+
+		ctx := context.Background()
+		w.Refresh(ctx)
+
+		var wg sync.WaitGroup
+		// Concurrent timer-like refreshes (including Git commit scan) + Snapshot readers.
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 6; j++ {
+					w.Refresh(ctx)
+					_ = w.Snapshot()
+				}
+			}()
+		}
+		// Sequential writes with immediate post-write refreshes overlapping the background scanners.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for v := 1; v <= 6; v++ {
+				writeVer(v)
+				w.Refresh(ctx)
+			}
+		}()
+		wg.Wait()
+
+		// Final refresh must reflect the last write and transitions must form a contiguous chain.
+		w.Refresh(ctx)
+		final := w.Snapshot()
+		if len(final.Tasks) != 1 || final.Tasks[0].Title != "Task v6" {
+			t.Fatalf("final snapshot lost latest write: %+v", final.Tasks)
+		}
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		if len(transitions) == 0 {
+			t.Fatal("expected at least one OnChange transition")
+		}
+		for i := 1; i < len(transitions); i++ {
+			if transitions[i][0] != transitions[i-1][1] {
+				t.Fatalf("out-of-order transition %d: prev=%s != prior next=%s", i, transitions[i][0], transitions[i-1][1])
+			}
+		}
+		if transitions[len(transitions)-1][1] != final.Revision {
+			t.Fatalf("last transition %s != final revision %s", transitions[len(transitions)-1][1], final.Revision)
+		}
+	})
+
+	t.Run("published", func(t *testing.T) {
+		writer := workspace(t)
+		taskFile := filepath.Join(writer, "tasks", "active", "live.md")
+		writeAndPush := func(v int) string {
+			content := strings.Replace(fixture("live"), "A live task", fmt.Sprintf("Published v%d", v), 1)
+			if err := os.WriteFile(taskFile, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, writer, "add", ".")
+			gitRun(t, writer, "commit", "-qm", fmt.Sprintf("rev %d", v))
+			return gitRun(t, writer, "rev-parse", "HEAD")
+		}
+		gitRun(t, writer, "init", "-q", "-b", "main")
+		gitRun(t, writer, "config", "user.name", "Test")
+		gitRun(t, writer, "config", "user.email", "test@example.invalid")
+		gitRun(t, writer, "config", "commit.gpgsign", "false")
+		writeAndPush(0)
+
+		bare := filepath.Join(t.TempDir(), "origin.git")
+		gitRun(t, writer, "clone", "--bare", "-q", writer, bare)
+		gitRun(t, writer, "remote", "add", "origin", bare)
+
+		pub, err := NewPublished(context.Background(), bare, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := NewWatcher(writer)
+		w.Published = pub
+
+		var cbMu sync.Mutex
+		var transitions [][2]string
+		w.SetOnChange(func(prev, next Snapshot) {
+			cur := w.Snapshot()
+			if cur.Revision != next.Revision {
+				t.Errorf("published OnChange Snapshot() mismatch: %s vs %s", cur.Revision, next.Revision)
+			}
+			cbMu.Lock()
+			transitions = append(transitions, [2]string{prev.Revision, next.Revision})
+			cbMu.Unlock()
+		})
+
+		ctx := context.Background()
+		w.Refresh(ctx)
+
+		var wg sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 6; j++ {
+					w.Refresh(ctx)
+					_, _ = pub.Read(ctx)
+					_ = w.Snapshot()
+				}
+			}()
+		}
+		var lastCommit string
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for v := 1; v <= 3; v++ {
+				lastCommit = writeAndPush(v)
+				gitRun(t, writer, "push", "-q", "origin", "main")
+				w.Refresh(ctx)
+			}
+		}()
+		wg.Wait()
+
+		w.Refresh(ctx)
+		final := w.Snapshot()
+		if final.PublishedCommit != lastCommit || len(final.Tasks) != 1 || final.Tasks[0].Title != "Published v3" {
+			t.Fatalf("final published snapshot stale: commit=%s want=%s tasks=%+v", final.PublishedCommit, lastCommit, final.Tasks)
+		}
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		for i := 1; i < len(transitions); i++ {
+			if transitions[i][0] != transitions[i-1][1] {
+				t.Fatalf("published out-of-order transition %d: prev=%s != prior next=%s", i, transitions[i][0], transitions[i-1][1])
+			}
+		}
+	})
 }

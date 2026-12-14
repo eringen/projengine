@@ -352,7 +352,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 	}
 
 	hub := NewWSHub(store)
-	watcher.OnChange = hub.NotifySnapshotChange
+	watcher.SetOnChange(hub.NotifySnapshotChange)
 	limiter := auth.NewRateLimiter(5*time.Minute, 10, 30)
 	cookieSecure := publicOrigin != nil
 

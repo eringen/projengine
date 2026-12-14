@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,9 +20,10 @@ var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Published reads immutable objects from a local bare repository. It never
 // opens or changes the working checkout, acquires writer locks, or runs hooks.
-// Read is called serially by the watcher; returned snapshots are immutable.
+// Read is safe for concurrent use; returned snapshots are immutable.
 type Published struct {
 	repo, ref string
+	mu        sync.Mutex
 	cached    Snapshot
 }
 
@@ -80,8 +82,12 @@ func (p *Published) Read(ctx context.Context) (Snapshot, error) {
 	if !objectID.MatchString(commit) {
 		return snap, errors.New("published branch has no valid commit")
 	}
-	if p.cached.PublishedCommit == commit {
-		snap = p.cached
+	p.mu.Lock()
+	cached := p.cached
+	p.mu.Unlock()
+	if cached.PublishedCommit == commit {
+		snap = cached
+		snap.Warnings = append([]string(nil), cached.Warnings...)
 		snap.CheckedAt, snap.LastSuccess = now, now
 		return snap, nil
 	}
@@ -187,6 +193,9 @@ func (p *Published) Read(ctx context.Context) (Snapshot, error) {
 		return snap, err
 	}
 	snap.Available, snap.GitAvailable, snap.LastSuccess = true, true, now
+	p.mu.Lock()
 	p.cached = snap
+	p.mu.Unlock()
+	snap.Warnings = append([]string(nil), snap.Warnings...)
 	return snap, nil
 }

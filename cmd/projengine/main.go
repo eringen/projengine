@@ -101,7 +101,6 @@ func main() {
 	if !watcher.Snapshot().Available {
 		log.Fatal("Workspace source is unavailable: ", strings.Join(watcher.Snapshot().Warnings, "; "))
 	}
-	go watcher.Run(ctx, time.Second)
 	allowed := []string{host}
 	for _, h := range strings.Split(*hosts, ",") {
 		if h = strings.TrimSpace(h); h != "" {
@@ -148,6 +147,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	go watcher.Run(ctx, time.Second)
 	log.Printf("ProjEngine listening on http://%s; following %s", *addr, path)
 	if err := app.StartContext(ctx); err != nil {
 		log.Fatal(err)

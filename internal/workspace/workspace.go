@@ -267,9 +267,10 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 type Watcher struct {
 	SyncStatusFile string
 	Published      *Published
-	OnChange       func(prev, next Snapshot)
 	path           string
+	refreshMu      sync.Mutex
 	mu             sync.RWMutex
+	onChange       func(prev, next Snapshot)
 	current        Snapshot
 	commits        []Commit
 	gitOK          bool
@@ -278,9 +279,18 @@ type Watcher struct {
 
 func NewWatcher(path string) *Watcher { return &Watcher{path: path} }
 
+func (w *Watcher) SetOnChange(fn func(prev, next Snapshot)) {
+	w.mu.Lock()
+	w.onChange = fn
+	w.mu.Unlock()
+}
+
 // Snapshot values are immutable after publication; callers must not modify slices/maps.
 func (w *Watcher) Snapshot() Snapshot { w.mu.RLock(); defer w.mu.RUnlock(); return w.current }
 func (w *Watcher) Refresh(ctx context.Context) {
+	w.refreshMu.Lock()
+	defer w.refreshMu.Unlock()
+
 	var fresh Snapshot
 	var err error
 	if w.Published != nil {
@@ -302,9 +312,14 @@ func (w *Watcher) Refresh(ctx context.Context) {
 		}
 		w.nextGit = time.Now().Add(10 * time.Second)
 	}
+	warnings := make([]string, len(fresh.Warnings))
+	copy(warnings, fresh.Warnings)
+	fresh.Warnings = warnings
 	var syncWarning string
 	if w.Published == nil {
-		fresh.Commits, fresh.GitAvailable = w.commits, w.gitOK
+		commitsCopy := make([]Commit, len(w.commits))
+		copy(commitsCopy, w.commits)
+		fresh.Commits, fresh.GitAvailable = commitsCopy, w.gitOK
 		fresh.SyncState, syncWarning = readSyncStatus(w.SyncStatusFile)
 	} else {
 		fresh.Source = "published"
@@ -334,7 +349,7 @@ func (w *Watcher) Refresh(ctx context.Context) {
 	w.mu.Lock()
 	prev := w.current
 	w.current = fresh
-	cb := w.OnChange
+	cb := w.onChange
 	w.mu.Unlock()
 	if cb != nil && prev.Revision != "" && prev.Revision != fresh.Revision {
 		cb(prev, fresh)
