@@ -34,7 +34,9 @@ test('published board and open details follow pushes while the checkout is locke
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
     const base = `http://127.0.0.1:${port}`;
-    server = spawn('./bin/projengine', ['-workspace', checkout, '-published-repo', repo, '-listen', `127.0.0.1:${port}`, '-auth-db', path.join(root, 'auth.db'), '-workspace-lock', lock, '-sync-status-file', status, '-admin-password-file', path.join(root, 'password'), '-session-secret-file', path.join(root, 'session'), '-backup-dir', path.join(root, 'backups')], {stdio:'ignore'});
+    const key = path.join(root, 'web-signing');
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    server = spawn('./bin/projengine', ['-auto-publish-key', key, '-workspace', checkout, '-published-repo', repo, '-listen', `127.0.0.1:${port}`, '-auth-db', path.join(root, 'auth.db'), '-workspace-lock', lock, '-sync-status-file', status, '-admin-password-file', path.join(root, 'password'), '-session-secret-file', path.join(root, 'session'), '-backup-dir', path.join(root, 'backups')], {stdio:'ignore'});
     await expect.poll(async () => { try { return (await fetch(base+'/healthz/')).status; } catch { return 0; } }).toBe(200);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(base+'/?view=board');
@@ -81,6 +83,23 @@ test('published board and open details follow pushes while the checkout is locke
     expect(git(checkout, 'status', '--porcelain')).toBe('');
     expect(errors).toEqual([]);
     await page.screenshot({path:'test-results/published-while-locked.png', fullPage:true});
+    // One save publishes a signed task and updates a second open board.
+    await admin.goto(base+'/?view=board');
+    await expect(admin.locator('#connection')).toContainText('Live updates');
+    await page.locator('[data-open-create]').click();
+    await page.locator('#create-task-title').fill('Signed browser task');
+    await page.locator('#create-task-system').fill('demo');
+    const saved = page.waitForResponse(r => r.url() === base+'/api/tasks/' && r.request().method() === 'POST');
+    await page.getByRole('button',{name:'Create task',exact:true}).click();
+    const data = await (await saved).json();
+    expect(data.commit).toBe(git(repo, 'rev-parse', 'main'));
+    expect(data.publishStatus.pendingCount).toBe(0);
+    for (const tab of [page, admin]) {
+      await expect(tab.locator('[data-morph-key="task-'+data.id+'"]')).toContainText('Signed browser task');
+      await expect(tab.locator('.publish-banner')).toHaveCount(0);
+    }
+    expect(git(checkout,'status','--porcelain')).toBe('');
+    expect(errors).toEqual([]);
     await admin.close();
   } finally {
     await stop(holder); await stop(server);

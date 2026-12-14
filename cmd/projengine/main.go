@@ -20,6 +20,7 @@ import (
 func main() {
 	source := flag.String("workspace", "./examples/workspace", "Markdown workspace to follow")
 	publishedRepo := flag.String("published-repo", "", "Local bare Git repository for published task views; editor still uses workspace")
+	autoPublishKey := flag.String("auto-publish-key", "", "Automatically publish task saves with this private SSH signing key and its .pub file")
 	disablePublish := flag.Bool("disable-publish", false, "Keep local task editing but require external Git publication")
 	publishedBranch := flag.String("published-branch", "main", "Branch to follow in the published repository")
 	workspaceName := flag.String("workspace-name", "Workspace", "Display name for the workspace")
@@ -71,6 +72,15 @@ func main() {
 		}
 		return abs
 	}
+	if *autoPublishKey != "" {
+		if *disablePublish || *publishedRepo == "" {
+			log.Fatal("-auto-publish-key requires -published-repo and cannot be combined with -disable-publish")
+		}
+		*autoPublishKey = mustBeOutsideWorkspace(*autoPublishKey, "task signing key")
+		if err := workspace.CheckPublishKey(*autoPublishKey); err != nil {
+			log.Fatal(err)
+		}
+	}
 	authDBPath := mustBeOutsideWorkspace(*authDB, "auth database")
 	backup := mustBeOutsideWorkspace(*backupDir, "backups")
 	lockPath := mustBeOutsideWorkspace(*workspaceLock, "workspace lock")
@@ -117,6 +127,7 @@ func main() {
 		Documents: &workspace.Documents{
 			Workspace:      path,
 			DisablePublish: *disablePublish,
+			AutoPublishKey: *autoPublishKey,
 			BackupDir:      backup,
 			LockFile:       lockPath,
 			QueueLockFile:  *queueLock,

@@ -475,7 +475,7 @@
           return;
         }
         closeTaskModal();
-        showFeedback('Created task ' + payload.id + ' in inbox.', false);
+        showSaveResult(payload, 'Created task ' + payload.id + ' in inbox.');
         refresh(workspace, { force: true }).catch(() => {});
       } catch {
         statusBox.classList.add('has-error');
@@ -664,7 +664,7 @@
           return;
         }
         closeTaskModal();
-        showFeedback('Saved task ' + payload.id + '.', false);
+        showSaveResult(payload, 'Saved task ' + payload.id + '.');
         refresh(workspace, { force: true }).catch(() => {});
       } catch {
         statusBox.classList.add('has-error');
@@ -695,6 +695,14 @@
     titleInput.focus({ preventScroll: true });
   }
 
+  function showSaveResult(payload, message) {
+    if (payload.publishWarning) {
+      showFeedback(payload.publishWarning, true);
+      return;
+    }
+    showFeedback(message + (payload.commit ? ' Published.' : ''), false);
+  }
+
   async function performMove(task, targetState) {
     if (!task || !task.id || !targetState || task.state === targetState) return;
     const params = new URLSearchParams({
@@ -716,7 +724,7 @@
         if (response.status === 409) refresh(workspace, { force: true }).catch(() => {});
         return;
       }
-      showFeedback('Moved ' + task.id + ' to ' + targetState + '.', false);
+      showSaveResult(payload, 'Moved ' + task.id + ' to ' + targetState + '.');
       refresh(workspace, { force: true }).catch(() => {});
     } catch {
       showFeedback('Cannot reach the server to move this task.', true);

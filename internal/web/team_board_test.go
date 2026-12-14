@@ -316,14 +316,18 @@ func TestTeamsPermissionsTransfersAndCLICheck(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("create alpha team: %d %s", code, body)
 	}
-	var alphaTeam struct{ TeamID int64 `json:"teamId"` }
+	var alphaTeam struct {
+		TeamID int64 `json:"teamId"`
+	}
 	json.Unmarshal([]byte(body), &alphaTeam)
 
 	code, body = admin.postJSON("/admin/teams/create/", url.Values{"name": {"Beta Viewers"}})
 	if code != http.StatusCreated {
 		t.Fatalf("create beta team: %d %s", code, body)
 	}
-	var betaTeam struct{ TeamID int64 `json:"teamId"` }
+	var betaTeam struct {
+		TeamID int64 `json:"teamId"`
+	}
 	json.Unmarshal([]byte(body), &betaTeam)
 
 	for _, call := range []struct {
@@ -774,14 +778,25 @@ func TestReadOnlyTasksDirDisablesWrites(t *testing.T) {
 }
 
 func TestPublishPermissionsAndVisibility(t *testing.T) {
-	testPublishPermissions(t, false)
+	testPublishPermissions(t, false, "")
 }
 
 func TestExternalPublicationKeepsLocalEdits(t *testing.T) {
-	testPublishPermissions(t, true)
+	testPublishPermissions(t, true, "")
 }
 
-func testPublishPermissions(t *testing.T, disablePublish bool) {
+func TestSignedWebPublication(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("requires OpenSSH")
+	}
+	key := filepath.Join(t.TempDir(), "web-key")
+	if err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).Run(); err != nil {
+		t.Fatal(err)
+	}
+	testPublishPermissions(t, false, key)
+}
+
+func testPublishPermissions(t *testing.T, disablePublish bool, key string) {
 	dir := t.TempDir()
 	for _, st := range workspace.States {
 		if err := os.MkdirAll(filepath.Join(dir, "tasks", st), 0700); err != nil {
@@ -845,6 +860,7 @@ func testPublishPermissions(t *testing.T, disablePublish bool) {
 
 	docs := &workspace.Documents{
 		DisablePublish: disablePublish,
+		AutoPublishKey: key,
 		Workspace:      dir,
 		BackupDir:      t.TempDir(),
 		LockFile:       filepath.Join(t.TempDir(), "workspace.lock"),
@@ -896,6 +912,90 @@ func testPublishPermissions(t *testing.T, disablePublish bool) {
 	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Staged readme\n"), 0644)
 	gitOut(dir, "add", "README.md")
 	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Unstaged readme\n"), 0644)
+
+	if key != "" {
+		// Preserve a staged task from a second project and a separate working draft.
+		other := "tasks/ready/beta-one.md"
+		put := func(file, content string) {
+			t.Helper()
+			if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put(filepath.Join(dir, other), sampleTask("beta-one", "Staged beta", "beta", ""))
+		gitOut(dir, "add", other)
+		staged := gitOut(dir, "rev-parse", ":"+other)
+		put(filepath.Join(dir, other), sampleTask("beta-one", "Unstaged beta", "beta", ""))
+		pubKey, err := os.ReadFile(key + ".pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		trusted := filepath.Join(t.TempDir(), "signers")
+		put(trusted, "projengine@projengine.local "+string(pubKey))
+		var last string
+		check := func(client *testSession, route string, form url.Values, author string) string {
+			t.Helper()
+			code, body := client.postJSON(route, form)
+			var response struct {
+				ID, Commit, PublishWarning string
+				PublishStatus              workspace.PublishStatus
+			}
+			if code/100 != 2 || json.Unmarshal([]byte(body), &response) != nil || response.Commit == "" || response.PublishWarning != "" || response.Commit == last {
+				t.Fatalf("publication failed: %d %s", code, body)
+			}
+			last = response.Commit
+			if gitOut(bare, "rev-parse", "main") != last || gitOut(dir, "rev-parse", "HEAD") != last || watcher.Snapshot().PublishedCommit != last {
+				t.Fatal("checkout, published repo and watcher must agree")
+			}
+			gitOut(bare, "-c", "gpg.ssh.allowedSignersFile="+trusted, "verify-commit", last)
+			if got := gitOut(bare, "log", "-1", "--format=%ae %ce"); got != author+"@projengine.local projengine@projengine.local" {
+				t.Fatalf("wrong identities: %s", got)
+			}
+			if response.PublishStatus.PendingCount != 0 {
+				t.Fatal("leaked a hidden draft")
+			}
+			return response.ID
+		}
+		id := check(alice, "/api/tasks/", url.Values{"title": {"Created"}, "system": {"alpha"}}, "alice")
+		if got := gitOut(bare, "diff", "--name-only", "HEAD^", "HEAD"); got != "tasks/inbox/"+id+".md" {
+			t.Fatal(got)
+		}
+		current, err := docs.ReadTask("alpha-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := url.Values{"id": {"alpha-one"}, "expected_state": {"ready"}, "expected_revision": {current.Revision}, "title": {"Edited"}}
+		if code, _ := bob.postJSON("/api/tasks/edit/", form); code != 403 {
+			t.Fatalf("denied edit returned %d", code)
+		}
+		check(alice, "/api/tasks/edit/", form, "alice")
+		current, err = docs.ReadTask("alpha-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(alice, "/api/tasks/move/", url.Values{"id": {"alpha-one"}, "expected_state": {"ready"}, "expected_revision": {current.Revision}, "target_state": {"inbox"}}, "alice")
+		if got := gitOut(bare, "ls-tree", "-r", "--name-only", "main", "tasks"); strings.Contains(got, "ready/alpha-one") || !strings.Contains(got, "inbox/alpha-one") {
+			t.Fatal(got)
+		}
+		if gitOut(dir, "rev-parse", ":"+other) != staged || !strings.Contains(gitOut(bare, "show", "main:"+other), "Beta task") || gitOut(dir, "show", ":README.md") != "# Staged readme" {
+			t.Fatal("unrelated staged or working edits published or lost")
+		}
+		// A broken signing setup must leave a retrievable draft and no new commit.
+		if err := os.Rename(key, key+".offline"); err != nil {
+			t.Fatal(err)
+		}
+		code, body := alice.postJSON("/api/tasks/", url.Values{"title": {"Local draft"}, "system": {"alpha"}})
+		if code != 201 || !strings.Contains(body, "publishWarning") || !strings.Contains(body, `"pendingCount":1`) || gitOut(bare, "rev-parse", "main") != last {
+			t.Fatalf("failed signing: %d %s", code, body)
+		}
+		if err := os.Rename(key+".offline", key); err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := alice.postJSON("/api/publish/", url.Values{}); code != 403 {
+			t.Fatalf("manual batch should require all permissions: %d", code)
+		}
+		return
+	}
 
 	// 1. Bob creates a beta task -> hidden from Alice's board HTML and API publishStatus!
 	c, body := bob.postJSON("/api/tasks/", url.Values{

@@ -214,6 +214,37 @@ func taskErrorStatus(err error) int {
 }
 
 func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Documents, store *auth.Store, hub *WSHub) {
+	// Always re-check the current session against the exact changes while
+	// both writer locks are held, including on an explicit retry.
+	liveAuthorizer := func(c echo.Context, token string) workspace.PublishAuthorizer {
+		return func(changes []workspace.PendingTaskChange) error {
+			fresh, _, err := store.LookupSession(c.Request().Context(), token)
+			if err != nil {
+				return workspace.ErrPublishForbidden
+			}
+			return publishAuthorizer(fresh)(changes)
+		}
+	}
+	publisher := func(c echo.Context, perms auth.Permissions, token string) workspace.TaskPublisher {
+		return docs.AutoPublisher(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", liveAuthorizer(c, token))
+	}
+	saved := func(c echo.Context, code int, rec workspace.TaskRecord, perms auth.Permissions) error {
+		watcher.Refresh(c.Request().Context())
+		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
+		result := map[string]any{
+			"id": rec.Task.ID, "state": rec.State, "revision": rec.Revision,
+			"task": rec.Task, "publishStatus": pub,
+		}
+		if rec.PublishedCommit != "" {
+			result["commit"] = rec.PublishedCommit
+		}
+		if rec.PublishErr != nil {
+			// Avoid returning Git output (which can contain private paths).
+			result["publishWarning"] = "Saved locally. Automatic publication failed. Check the pending changes before retrying."
+		}
+		return c.JSON(code, result)
+	}
+
 	// Fetch full task record + raw sections for editing.
 	e.GET("/api/tasks/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
@@ -263,7 +294,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 
 	// Create a new task in inbox with an auto-generated unique ID.
 	e.POST("/api/tasks/", func(c echo.Context) error {
-		perms, _, _, ok := authenticateRequest(c, store)
+		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
 		}
@@ -278,6 +309,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			sections[name] = c.FormValue("section_" + name)
 		}
 		rec, err := docs.CreateTask(workspace.TaskCreateInput{
+			Publish:       publisher(c, perms, token),
 			Title:         c.FormValue("title"),
 			Area:          c.FormValue("area"),
 			System:        c.FormValue("system"),
@@ -292,20 +324,12 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
-		watcher.Refresh(c.Request().Context())
-		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
-		return c.JSON(http.StatusCreated, map[string]any{
-			"id":            rec.Task.ID,
-			"state":         rec.State,
-			"revision":      rec.Revision,
-			"task":          rec.Task,
-			"publishStatus": pub,
-		})
+		return saved(c, http.StatusCreated, rec, perms)
 	})
 
 	// Edit fields/sections (and optionally change state) on an existing task.
 	e.POST("/api/tasks/edit/", func(c echo.Context) error {
-		perms, _, _, ok := authenticateRequest(c, store)
+		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
 		}
@@ -316,6 +340,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
 		}
 		input := workspace.TaskUpdateInput{
+			Publish:          publisher(c, perms, token),
 			ID:               strings.TrimSpace(c.FormValue("id")),
 			ExpectedState:    strings.TrimSpace(c.FormValue("expected_state")),
 			ExpectedRevision: strings.TrimSpace(c.FormValue("expected_revision")),
@@ -349,20 +374,12 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
-		watcher.Refresh(c.Request().Context())
-		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
-		return c.JSON(http.StatusOK, map[string]any{
-			"id":            rec.Task.ID,
-			"state":         rec.State,
-			"revision":      rec.Revision,
-			"task":          rec.Task,
-			"publishStatus": pub,
-		})
+		return saved(c, http.StatusOK, rec, perms)
 	})
 
 	// Move a card between columns (drag-and-drop or keyboard/mobile control).
 	e.POST("/api/tasks/move/", func(c echo.Context) error {
-		perms, _, _, ok := authenticateRequest(c, store)
+		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
 		}
@@ -373,6 +390,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
 		}
 		input := workspace.TaskUpdateInput{
+			Publish:          publisher(c, perms, token),
 			ID:               strings.TrimSpace(c.FormValue("id")),
 			ExpectedState:    strings.TrimSpace(c.FormValue("expected_state")),
 			ExpectedRevision: strings.TrimSpace(c.FormValue("expected_revision")),
@@ -387,15 +405,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
-		watcher.Refresh(c.Request().Context())
-		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
-		return c.JSON(http.StatusOK, map[string]any{
-			"id":            rec.Task.ID,
-			"state":         rec.State,
-			"revision":      rec.Revision,
-			"task":          rec.Task,
-			"publishStatus": pub,
-		})
+		return saved(c, http.StatusOK, rec, perms)
 	})
 
 	// Explicit Publish for --published-repo mode.
@@ -413,15 +423,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		if docs == nil || watcher.Published == nil {
 			return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": workspace.ErrPublishDisabled.Error()})
 		}
-		// Re-verify live permissions inside both writer locks against the entire pending change set.
-		authorize := func(changes []workspace.PendingTaskChange) error {
-			fresh, _, err := store.LookupSession(c.Request().Context(), token)
-			if err != nil {
-				return workspace.ErrPublishForbidden
-			}
-			return publishAuthorizer(fresh)(changes)
-		}
-		res, err := docs.PublishTasks(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", strings.TrimSpace(c.FormValue("message")), authorize)
+		res, err := docs.PublishTasks(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", strings.TrimSpace(c.FormValue("message")), liveAuthorizer(c, token))
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
