@@ -929,6 +929,14 @@ func TestPublishPermissionsAndVisibility(t *testing.T) {
 		t.Fatalf("alice publish status leaked hidden beta file: %+v", aliceCreated.PublishStatus)
 	}
 
+	_, mixedHTML := alice.get("/?view=board")
+	if aliceCreated.PublishStatus.CanPublish || strings.Contains(mixedHTML, "data-publish-tasks") {
+		t.Fatal("mixed batch offered a publish action the server would reject")
+	}
+	if !strings.Contains(mixedHTML, "1 local task change pending publication") || strings.Contains(mixedHTML, bobCreated.ID) {
+		t.Fatal("mixed batch must show only the visible pending change")
+	}
+
 	// 2. Mixed batch: Alice CANNOT publish while beta also has pending changes.
 	// Verify refs, index, and local drafts remain completely unchanged after 403!
 	beforeBare := gitOut(bare, "rev-parse", "refs/heads/main")

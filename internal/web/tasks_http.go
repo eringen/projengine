@@ -144,7 +144,8 @@ func filterPublishStatus(st workspace.PublishStatus, perms auth.Permissions) wor
 	}
 	sort.Strings(out.PendingFiles)
 	out.PendingCount = len(visible)
-	out.CanPublish = st.PublishedMode && st.TasksWritable && len(visible) > 0 && publishAuthorizer(perms)(visible) == nil
+	// The server publishes the whole batch, even when only some paths are visible.
+	out.CanPublish = st.CanPublish && len(visible) > 0 && publishAuthorizer(perms)(st.Changes) == nil
 	return out
 }
 
