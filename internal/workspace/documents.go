@@ -41,6 +41,7 @@ type Document struct {
 type Documents struct {
 	Workspace, BackupDir, LockFile, QueueLockFile string
 	ExtraGuidance                                 []string
+	DisablePublish                                bool
 }
 
 func safeMarkdown(name string) bool {

@@ -323,6 +323,7 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | --- | --- | --- |
 | `-workspace` | `./examples/workspace` | Markdown workspace path |
 | `-published-repo` | disabled | Local bare Git source for published task views |
+| `-disable-publish` | false | Require external Git publication while retaining local task edits and pending counts |
 | `-published-branch` | `main` | Branch in the published repository |
 | `-workspace-name` | `Workspace` | Label shown in the website |
 | `-listen` | `127.0.0.1:8092` | Explicit loopback or private address |

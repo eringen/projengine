@@ -20,6 +20,7 @@ import (
 func main() {
 	source := flag.String("workspace", "./examples/workspace", "Markdown workspace to follow")
 	publishedRepo := flag.String("published-repo", "", "Local bare Git repository for published task views; editor still uses workspace")
+	disablePublish := flag.Bool("disable-publish", false, "Keep local task editing but require external Git publication")
 	publishedBranch := flag.String("published-branch", "main", "Branch to follow in the published repository")
 	workspaceName := flag.String("workspace-name", "Workspace", "Display name for the workspace")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
@@ -114,11 +115,12 @@ func main() {
 		PublicOrigin:  *publicOrigin,
 		Auth:          store,
 		Documents: &workspace.Documents{
-			Workspace:     path,
-			BackupDir:     backup,
-			LockFile:      lockPath,
-			QueueLockFile: *queueLock,
-			ExtraGuidance: extraGuidance,
+			Workspace:      path,
+			DisablePublish: *disablePublish,
+			BackupDir:      backup,
+			LockFile:       lockPath,
+			QueueLockFile:  *queueLock,
+			ExtraGuidance:  extraGuidance,
 		},
 	}
 	if *passwordFile != "" || *sessionFile != "" {

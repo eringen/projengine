@@ -407,6 +407,9 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		if !perms.User.IsAdmin && !perms.CanCreateAnyTask() && !perms.CanMoveAnyTask() {
 			return c.JSON(http.StatusForbidden, map[string]string{"error": "You do not have permission to publish task changes"})
 		}
+		if docs != nil && docs.DisablePublish {
+			return c.JSON(http.StatusForbidden, map[string]string{"error": "Browser publication is disabled. Publish through Git."})
+		}
 		if docs == nil || watcher.Published == nil {
 			return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": workspace.ErrPublishDisabled.Error()})
 		}

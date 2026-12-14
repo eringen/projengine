@@ -121,9 +121,12 @@ when Git write access to the local checkout and bare repo is granted, or via
 normal manual `git commit && git push`). Administrators can publish any pending
 `tasks/` changes; non-admins can publish only when their project grants cover
 every pending task change in the checkout (instruction editing alone does not
-authorize task publication). Browser publication stages and commits only
-`tasks/`, preserves unrelated local drafts, and rolls back its unpushed commit
-if the remote branch advanced. The snapshot API exposes the published commit
+authorize task publication). For signed commits or read-only Git mounts,
+pass `-disable-publish` to hide the button and reject browser publication.
+Authorized users can still save drafts when `tasks/` is writable. Review, sign,
+and push those changes through your Git workflow. When enabled, browser
+publication creates unsigned commits limited to `tasks/`. A rejected push
+leaves the local branch, staging area and drafts intact. The snapshot API exposes the published commit
 and separate `checkoutSyncState`.
 
 Without that flag, the board follows local files and displays why incoming

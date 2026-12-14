@@ -342,7 +342,7 @@ func (d *Documents) PublishStatus(ctx context.Context, published *Published) Pub
 			st.Changes = d.inspectPendingTaskChanges(ctx, taskPaths)
 			st.PendingCount = len(st.Changes)
 		}
-		st.CanPublish = st.TasksWritable && st.PendingCount > 0
+		st.CanPublish = !d.DisablePublish && st.TasksWritable && st.PendingCount > 0
 	}
 	pubHead, err1 := runGit(ctx, published.repo, "rev-parse", "--verify", "--end-of-options", published.ref+"^{commit}")
 	chkHead, err2 := runGit(ctx, d.Workspace, "rev-parse", "--verify", "HEAD^{commit}")
@@ -359,7 +359,7 @@ func (d *Documents) PublishStatus(ctx context.Context, published *Published) Pub
 // succeeds. On any failure, the original branch, staged index blobs, working
 // files, and pending task edits remain completely untouched.
 func (d *Documents) PublishTasks(ctx context.Context, published *Published, actorName, actorEmail, message string, authorize PublishAuthorizer) (PublishResult, error) {
-	if d == nil || published == nil || !d.TasksWritable() {
+	if d == nil || d.DisablePublish || published == nil || !d.TasksWritable() {
 		return PublishResult{}, ErrPublishDisabled
 	}
 	unlock, err := d.acquireBothLocks()

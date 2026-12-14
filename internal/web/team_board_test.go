@@ -774,6 +774,14 @@ func TestReadOnlyTasksDirDisablesWrites(t *testing.T) {
 }
 
 func TestPublishPermissionsAndVisibility(t *testing.T) {
+	testPublishPermissions(t, false)
+}
+
+func TestExternalPublicationKeepsLocalEdits(t *testing.T) {
+	testPublishPermissions(t, true)
+}
+
+func testPublishPermissions(t *testing.T, disablePublish bool) {
 	dir := t.TempDir()
 	for _, st := range workspace.States {
 		if err := os.MkdirAll(filepath.Join(dir, "tasks", st), 0700); err != nil {
@@ -836,9 +844,10 @@ func TestPublishPermissionsAndVisibility(t *testing.T) {
 	watcher.Refresh(context.Background())
 
 	docs := &workspace.Documents{
-		Workspace: dir,
-		BackupDir: t.TempDir(),
-		LockFile:  filepath.Join(t.TempDir(), "workspace.lock"),
+		DisablePublish: disablePublish,
+		Workspace:      dir,
+		BackupDir:      t.TempDir(),
+		LockFile:       filepath.Join(t.TempDir(), "workspace.lock"),
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -902,6 +911,27 @@ func TestPublishPermissionsAndVisibility(t *testing.T) {
 		PublishStatus workspace.PublishStatus `json:"publishStatus"`
 	}
 	json.Unmarshal([]byte(body), &bobCreated)
+	if disablePublish {
+		st := bobCreated.PublishStatus
+		if !st.TasksWritable || st.CanPublish || st.PendingCount != 1 {
+			t.Fatalf("unexpected external publication status: %+v", st)
+		}
+		before := gitOut(dir, "rev-parse", "HEAD")
+		_, html := admin.get("/?view=board")
+		if !strings.Contains(html, "1 local task change pending publication") || strings.Contains(html, "data-publish-tasks") {
+			t.Fatal("expected a pending banner without a Publish button")
+		}
+		if code, _ := admin.postJSON("/api/publish/", url.Values{}); code != http.StatusForbidden {
+			t.Fatalf("browser publication returned %d, want 403", code)
+		}
+		if gitOut(dir, "rev-parse", "HEAD") != before || gitOut(bare, "rev-parse", "refs/heads/main") != before {
+			t.Fatal("external publication mode changed Git refs")
+		}
+		if _, err := docs.ReadTask(bobCreated.ID); err != nil {
+			t.Fatalf("local draft unavailable: %v", err)
+		}
+		return
+	}
 	if bobCreated.PublishStatus.PendingCount != 1 || !bobCreated.PublishStatus.CanPublish {
 		t.Fatalf("unexpected bob publish status: %+v", bobCreated.PublishStatus)
 	}
