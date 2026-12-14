@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -356,24 +358,30 @@ func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]string, sectionUpdate
 	return []byte(result), true, nil
 }
 
+func probeDirWritable(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return unix.Access(dir, unix.W_OK) == nil
+}
+
 func (d *Documents) TasksWritable() bool {
 	if d == nil || d.Workspace == "" {
 		return false
 	}
 	tasksDir := filepath.Join(d.Workspace, "tasks")
-	info, err := os.Lstat(tasksDir)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !probeDirWritable(tasksDir) {
 		return false
 	}
-	var rnd [6]byte
-	_, _ = rand.Read(rnd[:])
-	probe := filepath.Join(tasksDir, ".projengine-probe-"+strconv.FormatUint(uint64(binary.BigEndian.Uint32(rnd[:4])), 36))
-	f, err := os.OpenFile(probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return false
+	for _, st := range States {
+		sub := filepath.Join(tasksDir, st)
+		if _, err := os.Lstat(sub); err == nil {
+			if !probeDirWritable(sub) {
+				return false
+			}
+		}
 	}
-	f.Close()
-	_ = os.Remove(probe)
 	return true
 }
 

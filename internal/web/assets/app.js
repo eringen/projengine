@@ -14,8 +14,8 @@
   const TRANSITIONS = {
     inbox: ['ready'],
     ready: ['inbox', 'active'],
-    active: ['ready', 'done'],
-    done: ['ready'],
+    active: ['inbox', 'ready', 'done'],
+    done: ['inbox'],
   };
   const SECTIONS = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks', 'Handoff', 'Result', 'Evidence'];
   const AREAS = ['code', 'infra', 'home', 'ops', 'docs'];
@@ -532,7 +532,7 @@
     const raw = data.rawSections || {};
     const targetState = options.targetState || data.state;
     const stateOptions = [data.state, ...(data.allowedTransitions || [])];
-    const projects = data.editableProjects || [task.System];
+    const projects = data.editableProjects || [task.system];
 
     const statusBox = el('div', {
       className: 'save-status' + (options.notice ? ' has-error' : ''),
@@ -540,15 +540,15 @@
       text: options.notice || '',
     });
 
-    const titleInput = el('input', { id: 'edit-task-title', name: 'title', type: 'text', required: true, value: task.Title });
+    const titleInput = el('input', { id: 'edit-task-title', name: 'title', type: 'text', required: true, value: task.title || '' });
     const areaSelect = el('select', { id: 'edit-task-area', name: 'area' },
-      AREAS.map(a => el('option', { value: a, text: a, selected: a === task.Area }))
+      AREAS.map(a => el('option', { value: a, text: a, selected: a === task.area }))
     );
-    const projectField = buildProjectField(projects, task.System, Boolean(data.isAdmin), 'edit-task-system');
+    const projectField = buildProjectField(projects, task.system || '', Boolean(data.isAdmin), 'edit-task-system');
     const stateSelect = el('select', { id: 'edit-task-state', name: 'target_state', disabled: !data.canMove },
       stateOptions.map(st => el('option', { value: st, text: st, selected: st === targetState }))
     );
-    const ownerDefault = (targetState === 'active' && !task.Owner) ? (data.actor || '') : (task.Owner || '');
+    const ownerDefault = (targetState === 'active' && !task.owner) ? (data.actor || '') : (task.owner || '');
     const ownerInput = el('input', {
       id: 'edit-task-owner', name: 'owner', type: 'text', value: ownerDefault,
       placeholder: 'Unassigned',
@@ -580,7 +580,7 @@
     const cancelBtn = el('button', { type: 'button', className: 'secondary-button', text: 'Cancel', onClick: closeTaskModal });
 
     const form = el('form', { className: 'task-modal-form', id: 'edit-task-form' }, [
-      el('input', { type: 'hidden', name: 'id', value: task.ID }),
+      el('input', { type: 'hidden', name: 'id', value: task.id }),
       el('input', { type: 'hidden', name: 'expected_state', value: data.state }),
       el('input', { type: 'hidden', name: 'expected_revision', value: data.revision }),
       el('div', { className: 'task-form-grid' }, [
@@ -638,8 +638,8 @@
     }, [
       el('header', { className: 'task-modal-header' }, [
         el('div', {}, [
-          el('p', { className: 'eyebrow', text: 'EDIT TASK · ' + task.ID }),
-          el('h2', { id: 'task-modal-title', text: task.Title }),
+          el('p', { className: 'eyebrow', text: 'EDIT TASK · ' + task.id }),
+          el('h2', { id: 'task-modal-title', text: task.title || task.id }),
         ]),
         el('button', { type: 'button', className: 'close-button', 'aria-label': 'Close edit task dialog', text: '×', onClick: closeTaskModal }),
       ]),

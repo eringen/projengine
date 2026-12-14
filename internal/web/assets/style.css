@@ -373,6 +373,7 @@
 
 /* Base layout */
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { min-height: 100%; background: var(--bg-solid); }
 body {
   margin: 0;
@@ -1792,7 +1793,9 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .task-modal { padding: 18px 16px; width: 96vw; }
   .task-form-grid, .form-row-grid, .form-row-grid.two-col { grid-template-columns: 1fr; }
   #connection-error, #session-expired { padding: 10px 14px; }
-  .login-topbar { padding: 10px 14px; }
+  .login-topbar { padding: 10px 14px; flex-wrap: nowrap; }
+  .login-topbar .brand > span:last-child { display: inline; }
+  .login-topbar .topbar-right { width: auto; justify-content: flex-end; }
   .slash { margin: 0 5px; }
   h1 { font-size: 24px; letter-spacing: -.7px; }
   .intro { font-size: 11px; }
