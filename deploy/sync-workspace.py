@@ -40,25 +40,30 @@ def sync(checkout, origin, workspace_lock, branch="main", queue_lock=None):
     # A writer holding the lock need not show a pending update when main matches.
     current_branch = git(checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip()
     remote = git(origin, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}").stdout.strip()
-    if current_branch == branch and git(checkout, "rev-parse", "HEAD").stdout.strip() == remote:
+    remote_ref = f"refs/remotes/origin/{branch}"
+    matches = current_branch == branch and git(checkout, "rev-parse", "HEAD").stdout.strip() == remote
+    if matches and git(checkout, "rev-parse", "--verify", remote_ref, check=False).stdout.strip() == remote:
         return "current"
     with ExitStack() as locks:
         try:
             locks.enter_context(lock(workspace_lock))
             locks.enter_context(lock(queue_lock or checkout / ".projengine.lock"))
         except BlockingIOError:
-            return "busy"
+            return "current" if matches else "busy"
         if git(checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() != branch:
             return "branch"
         remote = git(origin, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}").stdout.strip()
         local = git(checkout, "rev-parse", "HEAD").stdout.strip()
-        if local == remote:
-            return "current"
-        if git(checkout, "status", "--porcelain", "--untracked-files=all").stdout.strip():
+        # A web push targets the bare path directly. HEAD may already match
+        # while origin/<branch> still points at the pre-save commit.
+        if local != remote and git(checkout, "status", "--porcelain", "--untracked-files=all").stdout.strip():
             return "dirty"
         git(checkout, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-            str(origin), f"refs/heads/{branch}:refs/remotes/origin/{branch}")
-        remote_ref = f"refs/remotes/origin/{branch}"
+            str(origin), f"refs/heads/{branch}:{remote_ref}")
+        if local == remote:
+            # Only the tracking ref needed an update. A concurrent new push
+            # can be reconciled on the next pass after checking for drafts.
+            return "current"
         # Local commits may already contain all published work. Never rewind them.
         if git(checkout, "merge-base", "--is-ancestor", remote_ref, "HEAD", check=False).returncode == 0:
             return "current"

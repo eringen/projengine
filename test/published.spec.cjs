@@ -61,8 +61,9 @@ test('published board and open details follow pushes while the checkout is locke
     await expect(page.getByRole('dialog')).toContainText('Handoff pushed during work', {timeout:8000});
     await expect(page.locator('[data-morph-key="task-new"]')).toBeVisible();
     await expect(page.locator('#connection')).toContainText('Live updates');
-    const snapshot = await page.evaluate(() => fetch('/api/snapshot/').then(r => r.json()));
-    expect(snapshot.publishedCommit).toBe(commit); expect(snapshot.checkoutSyncState).toBe('busy');
+    // The published commit can reach the watcher before sync writes its status.
+    await expect.poll(() => page.evaluate(() => fetch('/api/snapshot/').then(r => r.json())))
+      .toMatchObject({publishedCommit:commit, checkoutSyncState:'busy'});
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(oldHead);
     expect(await fs.readFile(path.join(checkout, 'tasks', 'active', 'live.md'), 'utf8')).toContain('Original handoff');
     const save = async file => admin.evaluate(async file => {
@@ -98,6 +99,8 @@ test('published board and open details follow pushes while the checkout is locke
       await expect(tab.locator('[data-morph-key="task-'+data.id+'"]')).toContainText('Signed browser task');
       await expect(tab.locator('.publish-banner')).toHaveCount(0);
     }
+    sync();
+    expect(git(checkout,'rev-parse','origin/main')).toBe(data.commit);
     expect(git(checkout,'status','--porcelain')).toBe('');
     expect(errors).toEqual([]);
     await admin.close();

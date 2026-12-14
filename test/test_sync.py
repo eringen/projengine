@@ -57,6 +57,26 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), git(self.origin, "rev-parse", "main"))
         self.assertEqual(git(self.checkout, "status", "--porcelain"), "")
 
+    def test_web_push_refreshes_tracking_ref_without_touching_drafts(self):
+        before = git(self.checkout, "rev-parse", "origin/main")
+        self.publish()
+        # A push by path advances the bare branch and local HEAD only.
+        git(self.checkout, "fetch", str(self.origin), "main")
+        git(self.checkout, "merge", "--ff-only", "FETCH_HEAD")
+        self.assertEqual(git(self.checkout, "rev-parse", "origin/main"), before)
+        draft = self.checkout / "draft.md"
+        draft.write_text("private draft")
+        git(self.checkout, "add", "draft.md")
+        draft.write_text("newer draft")
+        with self.lock.open("w") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertEqual(self.sync(), "current")
+            self.assertEqual(git(self.checkout, "rev-parse", "origin/main"), before)
+        self.assertEqual(self.sync(), "current")
+        self.assertEqual(git(self.checkout, "rev-parse", "origin/main"), git(self.origin, "rev-parse", "main"))
+        self.assertEqual(git(self.checkout, "show", ":draft.md"), "private draft")
+        self.assertEqual(draft.read_text(), "newer draft")
+
     def test_dirty_files_are_preserved_and_retry_recovers(self):
         self.publish()
         task = self.checkout / "task.md"
