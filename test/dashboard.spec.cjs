@@ -513,28 +513,35 @@ test('delayed stale response cannot overwrite newer board state and published-re
 
  // Part A: Delayed older /api/view/ response must never overwrite a newer rendered response.
  await loginAs(page,adminUser,password,base+'/?view=board');
- let releaseFirst;
+ await expect(page.locator('#connection')).toContainText('Live updates');
+ await page.waitForTimeout(200);
+ let releaseFirst,markFirstSeen,markSecondDone;
  const firstHeld=new Promise(resolve=>{releaseFirst=resolve;});
- let intercepted=0;
+ const firstSeen=new Promise(resolve=>{markFirstSeen=resolve;});
+ const secondDone=new Promise(resolve=>{markSecondDone=resolve;});
  await page.route('**/api/view/**',async route=>{
-  intercepted++;
-  if(intercepted===1){
+  const u=route.request().url();
+  if(u.includes('owner=sam')){
    const resp=await route.fetch();
    const body=await resp.text();
+   markFirstSeen();
    await firstHeld;
    await route.fulfill({response:resp,body:body.replace('Next task','STALE OLD TITLE')});
    return;
   }
   await route.continue();
+  if(!u.includes('owner='))markSecondDone();
  });
- // Trigger first (delayed) refresh via filter, then immediately trigger second refresh.
+ // Trigger first (delayed) refresh with owner=sam, then trigger newer refresh with owner="".
  await page.locator('#owner-filter').selectOption('sam');
- await page.waitForTimeout(150);
- await page.locator('.clear-filter').click();
+ await firstSeen;
+ await page.locator('#owner-filter').selectOption('');
+ await secondDone;
  await expect(page.locator('[data-task-id="live"]')).toBeVisible();
  releaseFirst();
  await page.waitForTimeout(400);
  await expect(page.locator('#workspace')).not.toContainText('STALE OLD TITLE');
+ await expect(page.locator('.task-card[data-task-id="next"] h3')).toHaveText('Next task');
  await page.unroute('**/api/view/**');
 
  // Part B: Dedicated --published-repo instance verifying pending banner, unrelated draft preservation, explicit Publish, and rejected push recovery!
