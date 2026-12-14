@@ -3,6 +3,7 @@ package workspace
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,41 +255,125 @@ func TestSameDayMoveConflictAndWorkflowRules(t *testing.T) {
 	}
 }
 
+func createTaskWithBusyDeadline(docs *Documents, input TaskCreateInput, timeout time.Duration) (TaskRecord, int, error) {
+	deadline := time.Now().Add(timeout)
+	retries := 0
+	for {
+		rec, err := docs.CreateTask(input, nil)
+		if err == nil {
+			return rec, retries, nil
+		}
+		if !errors.Is(err, ErrBusy) {
+			return TaskRecord{}, retries, err
+		}
+		retries++
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return TaskRecord{}, retries, fmt.Errorf("lock-contention timeout after %v (%d ErrBusy retries): %w", timeout, retries, ErrBusy)
+		}
+		sleep := 5 * time.Millisecond
+		if remaining < sleep {
+			sleep = remaining
+		}
+		time.Sleep(sleep)
+	}
+}
+
 func TestConcurrentAutoTaskIDsUnique(t *testing.T) {
-	_, docs := setupTaskWorkspace(t)
+	const workers = 12
+	dir, docs := setupTaskWorkspace(t)
+	var ready sync.WaitGroup
 	var wg sync.WaitGroup
-	ids := make(chan string, 12)
-	for i := 0; i < 12; i++ {
+	start := make(chan struct{})
+	ids := make(chan string, workers)
+
+	ready.Add(workers)
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
-		go func() {
+		go func(worker int) {
 			defer wg.Done()
-			for retry := 0; retry < 20; retry++ {
-				rec, err := docs.CreateTask(TaskCreateInput{Title: "Concurrent", Area: "code", System: "demo"}, nil)
-				if errors.Is(err, ErrBusy) {
-					time.Sleep(5 * time.Millisecond)
-					continue
-				}
-				if err != nil {
-					t.Errorf("create failed: %v", err)
-					return
-				}
-				ids <- rec.Task.ID
+			ready.Done()
+			<-start
+			rec, _, err := createTaskWithBusyDeadline(docs, TaskCreateInput{
+				Title:  fmt.Sprintf("Concurrent %d", worker),
+				Area:   "code",
+				System: "demo",
+			}, 5*time.Second)
+			if err != nil {
+				t.Errorf("worker %d failed: %v", worker, err)
 				return
 			}
-			t.Errorf("timed out waiting for lock")
-		}()
+			ids <- rec.Task.ID
+		}(i)
 	}
+	ready.Wait()
+	close(start)
 	wg.Wait()
 	close(ids)
+
 	seen := map[string]bool{}
 	for id := range ids {
+		if !strings.HasPrefix(id, "tsk-") || !slug.MatchString(id) {
+			t.Fatalf("invalid generated task ID: %q", id)
+		}
 		if seen[id] {
 			t.Fatalf("duplicate concurrent ID: %s", id)
 		}
 		seen[id] = true
 	}
-	if len(seen) != 12 {
-		t.Fatalf("expected 12 unique IDs, got %d", len(seen))
+	if len(seen) != workers {
+		t.Fatalf("expected %d unique IDs, got %d", workers, len(seen))
+	}
+
+	entries, err := os.ReadDir(filepath.Join(dir, "tasks", "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != workers {
+		t.Fatalf("expected %d task files in inbox, found %d", workers, len(entries))
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".md") {
+			t.Fatalf("unexpected non-markdown file in inbox: %q", name)
+		}
+		id := strings.TrimSuffix(name, ".md")
+		if !seen[id] {
+			t.Fatalf("inbox file %q does not match any returned worker ID", name)
+		}
+		rec, err := docs.ReadTask(id)
+		if err != nil || rec.Task.ID != id {
+			t.Fatalf("could not read created task %s: %v", id, err)
+		}
+	}
+}
+
+func TestCreateTaskHeldLockBlocksAndBoundsRetry(t *testing.T) {
+	dir, docs := setupTaskWorkspace(t)
+	held, err := acquireLock(docs.LockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseLock(held)
+
+	// Direct CreateTask immediately rejects with ErrBusy while workspace lock is held.
+	if _, err := docs.CreateTask(TaskCreateInput{Title: "Blocked", Area: "code", System: "demo"}, nil); !errors.Is(err, ErrBusy) {
+		t.Fatalf("expected ErrBusy under held workspace lock, got %v", err)
+	}
+
+	// Bounded retry helper exits promptly on lock timeout and creates zero files.
+	start := time.Now()
+	_, retries, err := createTaskWithBusyDeadline(docs, TaskCreateInput{Title: "Bounded", Area: "code", System: "demo"}, 40*time.Millisecond)
+	elapsed := time.Since(start)
+	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "lock-contention timeout") {
+		t.Fatalf("expected bounded ErrBusy timeout error, got %v", err)
+	}
+	if retries == 0 || elapsed > time.Second {
+		t.Fatalf("unexpected retry behavior: retries=%d elapsed=%v", retries, elapsed)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "tasks", "inbox"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("blocked creates left unexpected files: %v %d", err, len(entries))
 	}
 }
 
