@@ -1,0 +1,774 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/eringen/projengine/internal/auth"
+	"github.com/eringen/projengine/internal/workspace"
+)
+
+type testSession struct {
+	t      *testing.T
+	base   string
+	client *http.Client
+	jar    *cookiejar.Jar
+	csrf   string
+}
+
+func newTestSession(t *testing.T, base string) *testSession {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testSession{
+		t:      t,
+		base:   base,
+		jar:    jar,
+		client: &http.Client{Timeout: 5 * time.Second, Jar: jar},
+	}
+}
+
+func (s *testSession) login(username, password string) int {
+	s.t.Helper()
+	resp, err := s.client.Get(s.base + "/login/")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	re := regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
+	m := re.FindStringSubmatch(string(body))
+	if len(m) < 2 {
+		s.t.Fatalf("missing csrf token on /login/: %s", string(body))
+	}
+	s.csrf = m[1]
+	noRedirect := &http.Client{
+		Timeout: 5 * time.Second,
+		Jar:     s.jar,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, _ := http.NewRequest("POST", s.base+"/login/", strings.NewReader(url.Values{
+		"_csrf":    {s.csrf},
+		"username": {username},
+		"password": {password},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", s.base)
+	res, err := noRedirect.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	io.ReadAll(res.Body)
+	res.Body.Close()
+	return res.StatusCode
+}
+
+func (s *testSession) get(path string) (int, string) {
+	s.t.Helper()
+	resp, err := s.client.Get(s.base + path)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if m := regexp.MustCompile(`name="csrf-token" content="([^"]+)"`).FindStringSubmatch(string(b)); len(m) == 2 {
+		s.csrf = m[1]
+	}
+	return resp.StatusCode, string(b)
+}
+
+func (s *testSession) postJSON(path string, vals url.Values) (int, string) {
+	s.t.Helper()
+	req, _ := http.NewRequest("POST", s.base+path, strings.NewReader(vals.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Origin", s.base)
+	req.Header.Set("X-CSRF-Token", s.csrf)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode, string(b)
+}
+
+func (s *testSession) cookieHeader() string {
+	u, _ := url.Parse(s.base)
+	parts := []string{}
+	for _, c := range s.jar.Cookies(u) {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func sampleTask(id, title, system, owner string) string {
+	return `---
+id: "` + id + `"
+title: "` + title + `"
+area: "code"
+system: "` + system + `"
+owner: "` + owner + `"
+created: "2026-12-14"
+updated: "2026-12-14"
+---
+
+## Outcome
+
+Deliver ` + title + `.
+
+## Context
+
+Fixture task.
+
+## Scope
+
+Fixture scope.
+
+## Approach
+
+Implement cleanly.
+
+## Completion checks
+
+- Verify behavior.
+
+## Handoff
+
+Ready.
+
+## Result
+
+Completed.
+
+## Evidence
+
+Verified.
+`
+}
+
+func startTeamFixture(t *testing.T) (base, dir string, store *auth.Store, watcher *workspace.Watcher, stop func()) {
+	t.Helper()
+	dir = t.TempDir()
+	for _, st := range workspace.States {
+		if err := os.MkdirAll(filepath.Join(dir, "tasks", st), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Join(dir, "tools"), 0700)
+	os.MkdirAll(filepath.Join(dir, "templates"), 0700)
+	os.MkdirAll(filepath.Join(dir, "history"), 0700)
+	// Copy starter CLI and task template so we can run tools/tasks.py check on Go-written files.
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{
+		{filepath.Join(repoRoot, "examples", "workspace", "tools", "tasks.py"), filepath.Join(dir, "tools", "tasks.py")},
+		{filepath.Join(repoRoot, "examples", "workspace", "templates", "task.md"), filepath.Join(dir, "templates", "task.md")},
+	} {
+		b, err := os.ReadFile(pair[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pair[1], b, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Workspace guide\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "history", "log.md"), []byte("# Private agent log\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "ready", "alpha-one.md"), []byte(sampleTask("alpha-one", "Alpha task", "alpha", "")), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "active", "alpha-bob.md"), []byte(sampleTask("alpha-bob", "Bob active alpha", "alpha", "bob")), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "ready", "beta-one.md"), []byte(sampleTask("beta-one", "Beta task", "beta", "")), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "active", "secret-one.md"), []byte(sampleTask("secret-one", "Secret task", "secret", "admin")), 0644)
+
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.invalid")
+	git("config", "commit.gpgsign", "false")
+	git("add", "-A")
+	git("commit", "-qm", "Secret project commit")
+
+	dbPath := filepath.Join(t.TempDir(), "auth.db")
+	store, err = auth.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureBootstrapAdmin(context.Background(), "admin", "admin-password-long-enough-123"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("auth db mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	watcher = workspace.NewWatcher(dir)
+	watcher.Refresh(context.Background())
+	docs := &workspace.Documents{
+		Workspace: dir,
+		BackupDir: t.TempDir(),
+		LockFile:  filepath.Join(t.TempDir(), "workspace.lock"),
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	app, err := New(Config{
+		Addr:      addr,
+		Hosts:     []string{"127.0.0.1"},
+		Documents: docs,
+		Auth:      store,
+	}, watcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.StartContext(ctx) }()
+	base = "http://" + addr
+	ready := false
+	for i := 0; i < 100; i++ {
+		if resp, err := http.Get(base + "/healthz/"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ready {
+		cancel()
+		t.Fatal("fixture server did not become ready")
+	}
+	return base, dir, store, watcher, func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("server shutdown: %v", err)
+		}
+		store.Close()
+	}
+}
+
+func TestTeamsPermissionsTransfersAndCLICheck(t *testing.T) {
+	base, dir, store, _, stop := startTeamFixture(t)
+	defer stop()
+
+	admin := newTestSession(t, base)
+	if code := admin.login("admin", "admin-password-long-enough-123"); code != http.StatusSeeOther {
+		t.Fatalf("admin login got %d", code)
+	}
+	if code, body := admin.get("/admin/?section=team"); code != 200 || !strings.Contains(body, "Teams &amp; project grants") {
+		t.Fatalf("admin team page got %d", code)
+	}
+
+	// Create alice & bob via admin HTTP API.
+	code, body := admin.postJSON("/admin/users/create/", url.Values{
+		"username":     {"alice"},
+		"display_name": {"Alice"},
+		"password":     {"alice-secret-pass-1"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create alice: %d %s", code, body)
+	}
+	var aliceResp struct {
+		UserID int64 `json:"userId"`
+	}
+	json.Unmarshal([]byte(body), &aliceResp)
+
+	code, body = admin.postJSON("/admin/users/create/", url.Values{
+		"username":     {"bob"},
+		"display_name": {"Bob"},
+		"password":     {"bob-secret-pass-1"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create bob: %d %s", code, body)
+	}
+
+	// Create alpha-team (view+edit+move on alpha) and beta-team (view-only on beta).
+	code, body = admin.postJSON("/admin/teams/create/", url.Values{"name": {"Alpha Team"}, "description": {"Alpha contributors"}})
+	if code != http.StatusCreated {
+		t.Fatalf("create alpha team: %d %s", code, body)
+	}
+	var alphaTeam struct{ TeamID int64 `json:"teamId"` }
+	json.Unmarshal([]byte(body), &alphaTeam)
+
+	code, body = admin.postJSON("/admin/teams/create/", url.Values{"name": {"Beta Viewers"}})
+	if code != http.StatusCreated {
+		t.Fatalf("create beta team: %d %s", code, body)
+	}
+	var betaTeam struct{ TeamID int64 `json:"teamId"` }
+	json.Unmarshal([]byte(body), &betaTeam)
+
+	for _, call := range []struct {
+		ep   string
+		vals url.Values
+	}{
+		{"/admin/teams/member/", url.Values{"team_id": {strconv.FormatInt(alphaTeam.TeamID, 10)}, "user_id": {strconv.FormatInt(aliceResp.UserID, 10)}, "action": {"add"}}},
+		{"/admin/teams/member/", url.Values{"team_id": {strconv.FormatInt(betaTeam.TeamID, 10)}, "user_id": {strconv.FormatInt(aliceResp.UserID, 10)}, "action": {"add"}}},
+		{"/admin/teams/grant/", url.Values{"team_id": {strconv.FormatInt(alphaTeam.TeamID, 10)}, "project": {"alpha"}, "can_view": {"1"}, "can_edit_tasks": {"1"}, "can_move_tasks": {"1"}}},
+		{"/admin/teams/grant/", url.Values{"team_id": {strconv.FormatInt(betaTeam.TeamID, 10)}, "project": {"beta"}, "can_view": {"1"}}},
+	} {
+		if c, b := admin.postJSON(call.ep, call.vals); c != 200 {
+			t.Fatalf("%s: %d %s", call.ep, c, b)
+		}
+	}
+
+	// Last-admin protection via HTTP API.
+	adminUser, _ := store.GetUserByUsername(context.Background(), "admin")
+	if c, b := admin.postJSON("/admin/users/update/", url.Values{"user_id": {strconv.FormatInt(adminUser.ID, 10)}, "display_name": {"Admin"}}); c != http.StatusConflict {
+		t.Fatalf("expected 409 removing last admin, got %d %s", c, b)
+	}
+	if c, b := admin.postJSON("/admin/users/delete/", url.Values{"user_id": {strconv.FormatInt(adminUser.ID, 10)}}); c != http.StatusConflict {
+		t.Fatalf("expected 409 deleting last admin, got %d %s", c, b)
+	}
+
+	// Alice signs in and must NOT see secret tasks, commits, or raw secret records.
+	alice := newTestSession(t, base)
+	if code := alice.login("alice", "alice-secret-pass-1"); code != http.StatusSeeOther {
+		t.Fatalf("alice login got %d", code)
+	}
+	code, html := alice.get("/?view=board")
+	if code != 200 || !strings.Contains(html, "Alpha task") || !strings.Contains(html, "Beta task") || strings.Contains(html, "Secret task") {
+		t.Fatalf("alice board visibility wrong: code=%d", code)
+	}
+	if code, body := alice.get("/?task=secret-one"); code != 200 || strings.Contains(body, "Secret task") {
+		t.Fatalf("direct hidden task link leaked")
+	}
+	if code, body := alice.get("/api/snapshot/"); code != 200 || strings.Contains(body, "secret-one") || strings.Contains(body, "Secret project commit") {
+		t.Fatalf("snapshot leaked hidden project or commit: %s", body)
+	}
+	if code, _ := alice.get("/api/tasks/?id=secret-one"); code != http.StatusNotFound {
+		t.Fatalf("hidden task API returned %d, want 404", code)
+	}
+	if code, body := alice.get("/admin/?section=records"); code != 200 || strings.Contains(body, "secret-one") || strings.Contains(body, "history/log.md") {
+		t.Fatalf("records view leaked hidden task or non-task record")
+	}
+	if code, _ := alice.get("/admin/raw/?file=tasks/active/secret-one.md"); code != http.StatusNotFound {
+		t.Fatalf("hidden task raw returned %d, want 404", code)
+	}
+	if code, _ := alice.get("/admin/raw/?file=history/log.md"); code != http.StatusForbidden {
+		t.Fatalf("non-task agent record raw returned %d, want 403", code)
+	}
+	if code, _ := alice.get("/admin/?section=team"); code != http.StatusForbidden {
+		t.Fatalf("non-admin team section returned %d, want 403", code)
+	}
+
+	// Instruction editing grant & immediate revocation.
+	code, readmeBody := alice.get("/admin/?file=README.md")
+	if code != 200 || strings.Contains(readmeBody, `id="editor"`) {
+		t.Fatalf("alice without instruction grant saw editor")
+	}
+	if c, _ := alice.postJSON("/admin/preview/", url.Values{"content": {"**hi**"}}); c != http.StatusForbidden {
+		t.Fatalf("alice preview without grant: %d", c)
+	}
+	if c, _ := alice.postJSON("/admin/save/", url.Values{"file": {"README.md"}, "revision": {"x"}, "content": {"# Nope\n"}}); c != http.StatusForbidden {
+		t.Fatalf("alice save without grant: %d", c)
+	}
+	// Grant instruction editing to alice -> works immediately on next request!
+	if c, b := admin.postJSON("/admin/users/update/", url.Values{
+		"user_id":               {strconv.FormatInt(aliceResp.UserID, 10)},
+		"display_name":          {"Alice"},
+		"can_edit_instructions": {"1"},
+	}); c != 200 {
+		t.Fatalf("grant instruction edit: %d %s", c, b)
+	}
+	code, readmeBody = alice.get("/admin/?file=README.md")
+	if code != 200 || !strings.Contains(readmeBody, `id="editor"`) {
+		t.Fatalf("alice with grant did not see editor")
+	}
+	rev := regexp.MustCompile(`name="revision" value="([^"]+)"`).FindStringSubmatch(readmeBody)[1]
+	if c, b := alice.postJSON("/admin/save/", url.Values{"file": {"README.md"}, "revision": {rev}, "content": {"# Edited by Alice\n"}}); c != 200 {
+		t.Fatalf("alice save with grant failed: %d %s", c, b)
+	}
+	// Revoke immediately -> next save is 403!
+	if c, b := admin.postJSON("/admin/users/update/", url.Values{
+		"user_id":      {strconv.FormatInt(aliceResp.UserID, 10)},
+		"display_name": {"Alice"},
+	}); c != 200 {
+		t.Fatalf("revoke instruction edit: %d %s", c, b)
+	}
+	if c, _ := alice.postJSON("/admin/save/", url.Values{"file": {"README.md"}, "revision": {rev}, "content": {"# Should fail\n"}}); c != http.StatusForbidden {
+		t.Fatalf("alice save after revoke returned %d, want 403", c)
+	}
+
+	// Transfers & ownership forgery protection:
+	// 1. Transferring alpha-one -> beta (alice has view-only on beta, not edit) MUST return 403.
+	_, alphaJSON := alice.get("/api/tasks/?id=alpha-one")
+	var alphaDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(alphaJSON), &alphaDetail)
+	if c, b := alice.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {"alpha-one"},
+		"expected_state":    {alphaDetail.State},
+		"expected_revision": {alphaDetail.Revision},
+		"target_state":      {"ready"},
+		"system":            {"beta"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("one-sided project transfer returned %d %s, want 403", c, b)
+	}
+	// 2. Moving bob's active task alpha-bob MUST return 403 without touching disk.
+	_, bobJSON := alice.get("/api/tasks/?id=alpha-bob")
+	var bobDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(bobJSON), &bobDetail)
+	if c, b := alice.postJSON("/api/tasks/move/", url.Values{
+		"id":                {"alpha-bob"},
+		"expected_state":    {bobDetail.State},
+		"expected_revision": {bobDetail.Revision},
+		"target_state":      {"ready"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("moving another user's active task returned %d %s, want 403", c, b)
+	}
+	// 3. Forged owner change on alpha-one MUST return 403.
+	if c, b := alice.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {"alpha-one"},
+		"expected_state":    {alphaDetail.State},
+		"expected_revision": {alphaDetail.Revision},
+		"target_state":      {"ready"},
+		"owner":             {"bob"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("forged owner change returned %d %s, want 403", c, b)
+	}
+	// 4. Editing beta-one (view-only) MUST return 403.
+	_, betaJSON := alice.get("/api/tasks/?id=beta-one")
+	var betaDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(betaJSON), &betaDetail)
+	if c, b := alice.postJSON("/api/tasks/move/", url.Values{
+		"id":                {"beta-one"},
+		"expected_state":    {betaDetail.State},
+		"expected_revision": {betaDetail.Revision},
+		"target_state":      {"inbox"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("view-only move returned %d %s, want 403", c, b)
+	}
+
+	// Authorized creation, editing, and full workflow lifecycle by alice on alpha, followed by tools/tasks.py check!
+	// First admin moves bob's active alpha task to done so alpha has a free active slot.
+	if c, b := admin.postJSON("/api/tasks/move/", url.Values{
+		"id":                {"alpha-bob"},
+		"expected_state":    {bobDetail.State},
+		"expected_revision": {bobDetail.Revision},
+		"target_state":      {"done"},
+	}); c != 200 {
+		t.Fatalf("admin finish alpha-bob: %d %s", c, b)
+	}
+
+	c, created := alice.postJSON("/api/tasks/", url.Values{
+		"title":                     {"Alice created task"},
+		"area":                      {"code"},
+		"system":                    {"alpha"},
+		"section_Outcome":           {"Deliver new feature"},
+		"section_Approach":          {"Write code and tests"},
+		"section_Completion checks": {"Run test suite"},
+	})
+	if c != http.StatusCreated {
+		t.Fatalf("alice create task: %d %s", c, created)
+	}
+	var createdRec struct {
+		ID       string `json:"id"`
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(created), &createdRec)
+	if !strings.HasPrefix(createdRec.ID, "tsk-") {
+		t.Fatalf("expected auto-generated tsk- ID, got %q", createdRec.ID)
+	}
+	// inbox -> ready -> active (auto-claimed as alice)
+	c, moved := alice.postJSON("/api/tasks/move/", url.Values{
+		"id":                {createdRec.ID},
+		"expected_state":    {"inbox"},
+		"expected_revision": {createdRec.Revision},
+		"target_state":      {"ready"},
+	})
+	if c != 200 {
+		t.Fatalf("move inbox->ready: %d %s", c, moved)
+	}
+	json.Unmarshal([]byte(moved), &createdRec)
+	c, moved = alice.postJSON("/api/tasks/move/", url.Values{
+		"id":                {createdRec.ID},
+		"expected_state":    {"ready"},
+		"expected_revision": {createdRec.Revision},
+		"target_state":      {"active"},
+	})
+	if c != 200 {
+		t.Fatalf("move ready->active: %d %s", c, moved)
+	}
+	json.Unmarshal([]byte(moved), &createdRec)
+	// Edit Result & Evidence and move active -> done
+	c, moved = alice.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {createdRec.ID},
+		"expected_state":    {"active"},
+		"expected_revision": {createdRec.Revision},
+		"target_state":      {"done"},
+		"section_Result":    {"Feature shipped cleanly."},
+		"section_Evidence":  {"All unit tests passed."},
+	})
+	if c != 200 {
+		t.Fatalf("edit+move active->done: %d %s", c, moved)
+	}
+
+	// Verify starter CLI checker accepts every web-created and web-edited file!
+	cmd := exec.Command("python3", filepath.Join(dir, "tools", "tasks.py"), "check")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tasks.py check failed on web-written tasks: %v\n%s", err, out)
+	}
+}
+
+func TestWebSocketAuthScopingRevocationAndLimits(t *testing.T) {
+	base, _, store, _, stop := startTeamFixture(t)
+	defer stop()
+
+	wsURL := "ws://" + strings.TrimPrefix(base, "http://") + "/api/ws/"
+
+	// 1. Signed-out WS upgrade must be rejected with 401.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{base}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("signed-out WS got err=%v resp=%v, want 401", err, resp)
+	}
+
+	// 2. Wrong Origin WS upgrade must be rejected with 403 even with valid session cookie.
+	admin := newTestSession(t, base)
+	admin.login("admin", "admin-password-long-enough-123")
+	admin.get("/")
+	_, resp, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Origin": []string{"http://evil.example"},
+			"Cookie": []string{admin.cookieHeader()},
+		},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong-origin WS got err=%v resp=%v, want 403", err, resp)
+	}
+
+	// Create alice restricted ONLY to alpha.
+	aliceUser, _ := store.CreateUser(context.Background(), "alice", "Alice", "alice-secret-pass-1", false, false)
+	team, _ := store.CreateTeam(context.Background(), "Alpha", "")
+	store.AddTeamMember(context.Background(), team.ID, aliceUser.ID)
+	store.SetTeamProjectGrant(context.Background(), team.ID, "alpha", true, false, false)
+
+	alice := newTestSession(t, base)
+	alice.login("alice", "alice-secret-pass-1")
+	alice.get("/")
+
+	// 3. Authenticated same-origin WS upgrades cleanly even with Accept-Encoding: gzip.
+	dial := func(sess *testSession) (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+			HTTPHeader: http.Header{
+				"Origin":          []string{base},
+				"Cookie":          []string{sess.cookieHeader()},
+				"Accept-Encoding": []string{"gzip, deflate"},
+			},
+		})
+	}
+	adminConn, _, err := dial(admin)
+	if err != nil {
+		t.Fatalf("admin WS dial: %v", err)
+	}
+	defer adminConn.Close(websocket.StatusNormalClosure, "")
+
+	aliceConn, _, err := dial(alice)
+	if err != nil {
+		t.Fatalf("alice WS dial: %v", err)
+	}
+	defer aliceConn.Close(websocket.StatusNormalClosure, "")
+
+	type wsEvent struct {
+		msg string
+		err error
+	}
+	aliceEvents := make(chan wsEvent, 8)
+	aliceLoopCtx, aliceLoopCancel := context.WithCancel(context.Background())
+	defer aliceLoopCancel()
+	go func() {
+		for {
+			_, msg, err := aliceConn.Read(aliceLoopCtx)
+			aliceEvents <- wsEvent{msg: string(msg), err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// 4. Hidden project change notifies admin, sends ZERO notices to alice!
+	_, secJSON := admin.get("/api/tasks/?id=secret-one")
+	var secDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(secJSON), &secDetail)
+	if c, b := admin.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {"secret-one"},
+		"expected_state":    {secDetail.State},
+		"expected_revision": {secDetail.Revision},
+		"target_state":      {secDetail.State},
+		"title":             {"Updated secret title"},
+	}); c != 200 {
+		t.Fatalf("edit secret task: %d %s", c, b)
+	}
+
+	readAdminCtx, readAdminCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer readAdminCancel()
+	_, adminMsg, err := adminConn.Read(readAdminCtx)
+	if err != nil {
+		t.Fatalf("admin did not receive WS notice: %v", err)
+	}
+	if !strings.Contains(string(adminMsg), `"receiver":"ws-signal"`) || !strings.Contains(string(adminMsg), `"op":"text"`) {
+		t.Fatalf("unexpected WS envelope: %s", string(adminMsg))
+	}
+
+	select {
+	case ev := <-aliceEvents:
+		t.Fatalf("hidden project leaked WS notice to excluded viewer alice: msg=%q err=%v", ev.msg, ev.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	// 5. Visible project change DOES notify alice immediately.
+	_, alphaJSON := admin.get("/api/tasks/?id=alpha-one")
+	var alphaDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(alphaJSON), &alphaDetail)
+	if c, b := admin.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {"alpha-one"},
+		"expected_state":    {alphaDetail.State},
+		"expected_revision": {alphaDetail.Revision},
+		"target_state":      {alphaDetail.State},
+		"title":             {"Updated alpha title"},
+	}); c != 200 {
+		t.Fatalf("edit alpha task: %d %s", c, b)
+	}
+	select {
+	case ev := <-aliceEvents:
+		if ev.err != nil || !strings.Contains(ev.msg, `"ws-signal"`) {
+			t.Fatalf("alice did not receive visible alpha notice: err=%v msg=%q", ev.err, ev.msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for visible alpha WS notice")
+	}
+
+	// 6. Disabling alice immediately closes alice's open WS with 4401!
+	if c, b := admin.postJSON("/admin/users/update/", url.Values{
+		"user_id":      {strconv.FormatInt(aliceUser.ID, 10)},
+		"display_name": {"Alice"},
+		"disabled":     {"1"},
+	}); c != 200 {
+		t.Fatalf("disable alice: %d %s", c, b)
+	}
+	select {
+	case ev := <-aliceEvents:
+		if websocket.CloseStatus(ev.err) != wsCloseAuthExpired {
+			t.Fatalf("expected WS close code 4401 on disable, got status=%d err=%v msg=%q", websocket.CloseStatus(ev.err), ev.err, ev.msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for alice WS 4401 close")
+	}
+
+	// 7. Per-user WS connection cap returns HTTP 429 on 9th concurrent connection.
+	extra := make([]*websocket.Conn, 0, wsMaxPerUser-1)
+	defer func() {
+		for _, c := range extra {
+			c.Close(websocket.StatusNormalClosure, "")
+		}
+	}()
+	for i := 0; i < wsMaxPerUser-1; i++ {
+		c, _, err := dial(admin)
+		if err != nil {
+			t.Fatalf("socket %d failed unexpectedly: %v", i+2, err)
+		}
+		extra = append(extra, c)
+	}
+	_, overResp, overErr := dial(admin)
+	if overErr == nil || overResp == nil || overResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on %dth connection, got err=%v resp=%v", wsMaxPerUser+1, overErr, overResp)
+	}
+}
+
+func TestLoginRateLimiting(t *testing.T) {
+	base, _, _, _, stop := startTeamFixture(t)
+	defer stop()
+
+	sess := newTestSession(t, base)
+	got429 := false
+	for i := 0; i < 15; i++ {
+		code := sess.login("admin", "definitely-wrong-password")
+		if code == http.StatusTooManyRequests {
+			got429 = true
+			break
+		}
+		if code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: got %d, want 401 or 429", i, code)
+		}
+	}
+	if !got429 {
+		t.Fatal("login rate limiter never triggered 429")
+	}
+}
+
+func TestReadOnlyTasksDirDisablesWrites(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses read-only directory permissions")
+	}
+	base, dir, _, _, stop := startTeamFixture(t)
+	defer stop()
+
+	// Make tasks/inbox read-only and restore permissions on cleanup.
+	inbox := filepath.Join(dir, "tasks", "inbox")
+	if err := os.Chmod(inbox, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(inbox, 0700)
+
+	admin := newTestSession(t, base)
+	admin.login("admin", "admin-password-long-enough-123")
+	code, html := admin.get("/?view=board")
+	if code != 200 || !strings.Contains(html, `data-tasks-writable="false"`) || strings.Contains(html, `data-open-create`) {
+		t.Fatalf("read-only tasks dir should disable UI create controls")
+	}
+	c, _ := admin.postJSON("/api/tasks/", url.Values{
+		"title":  {"Blocked"},
+		"area":   {"code"},
+		"system": {"alpha"},
+	})
+	if c != http.StatusForbidden {
+		t.Fatalf("expected 403 on read-only tasks dir, got %d", c)
+	}
+}

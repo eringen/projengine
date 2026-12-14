@@ -34,19 +34,20 @@ test('published board and open details follow pushes while the checkout is locke
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
     const base = `http://127.0.0.1:${port}`;
-    server = spawn('./bin/projengine', ['-workspace', checkout, '-published-repo', repo, '-listen', `127.0.0.1:${port}`, '-workspace-lock', lock, '-sync-status-file', status, '-admin-password-file', path.join(root, 'password'), '-session-secret-file', path.join(root, 'session'), '-backup-dir', path.join(root, 'backups')], {stdio:'ignore'});
+    server = spawn('./bin/projengine', ['-workspace', checkout, '-published-repo', repo, '-listen', `127.0.0.1:${port}`, '-auth-db', path.join(root, 'auth.db'), '-workspace-lock', lock, '-sync-status-file', status, '-admin-password-file', path.join(root, 'password'), '-session-secret-file', path.join(root, 'session'), '-backup-dir', path.join(root, 'backups')], {stdio:'ignore'});
     await expect.poll(async () => { try { return (await fetch(base+'/healthz/')).status; } catch { return 0; } }).toBe(200);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(base+'/?view=board');
+    await page.locator('#login-username').fill('admin');
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', {name:'Sign in →'}).click();
     await page.evaluate(() => { window.keptPublishedBoard = true; });
     await expect(page.locator('.source-stamp')).toContainText('Published tasks');
     await page.locator('[data-morph-key="task-live"]').click();
     await expect(page.getByRole('dialog')).toContainText('Original handoff');
     const admin = await context.newPage();
     await admin.goto(base+'/admin/?file=README.md');
-    await admin.getByLabel('Admin password').fill(password);
-    await admin.getByRole('button', {name:'Sign in →'}).click();
-    await admin.goto(base+'/admin/?file=README.md');
+    await expect(admin.locator('#editor')).toBeVisible();
     // A real flock protects the checkout exactly as a long-running worker does.
     holder = spawn('python3', ['-u', '-c', 'import fcntl,sys; f=open(sys.argv[1],"a"); fcntl.flock(f,fcntl.LOCK_EX); print("locked",flush=True); sys.stdin.read()', lock], {stdio:['pipe','pipe','pipe']});
     await new Promise((resolve,reject) => { holder.stdout.once('data', resolve); holder.once('error', reject); holder.once('exit', () => reject(new Error('lock holder exited'))); });
@@ -58,7 +59,7 @@ test('published board and open details follow pushes while the checkout is locke
     await expect(page.getByRole('dialog')).toContainText('Handoff pushed during work', {timeout:8000});
     await expect(page.locator('[data-morph-key="task-new"]')).toBeVisible();
     await expect(page.locator('#connection')).toContainText('Live updates');
-    const snapshot = await (await fetch(base+'/api/snapshot/')).json();
+    const snapshot = await page.evaluate(() => fetch('/api/snapshot/').then(r => r.json()));
     expect(snapshot.publishedCommit).toBe(commit); expect(snapshot.checkoutSyncState).toBe('busy');
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(oldHead);
     expect(await fs.readFile(path.join(checkout, 'tasks', 'active', 'live.md'), 'utf8')).toContain('Original handoff');

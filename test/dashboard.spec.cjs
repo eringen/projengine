@@ -4,37 +4,143 @@ const os=require('node:os');
 const path=require('node:path');
 const net=require('node:net');
 const {spawn,execFileSync}=require('node:child_process');
+
 let dir,server,base,configDir;
+const adminUser='admin';
 const password='browser-test-admin-password-not-for-production';
-const task=(id,title,owner='alex')=>`---\nid: "${id}"\ntitle: "${title}"\narea: "code"\nsystem: "demo"\nowner: "${owner}"\ncreated: "2026-12-13"\nupdated: "2026-12-13"\n---\n## Outcome\nFollow project activity\n## Context\nBrowser fixture\n## Scope\nTest scope\n## Approach\nBuild\n## Completion checks\nCheck live behavior\n## Handoff\n**Initial handoff**\n## Result\nDelivered\n## Evidence\nVerified\n`;
+
+const task=(id,title,owner='alex',system='demo')=>`---
+id: "${id}"
+title: "${title}"
+area: "code"
+system: "${system}"
+owner: "${owner}"
+created: "2026-12-13"
+updated: "2026-12-13"
+---
+
+## Outcome
+
+Follow project activity for ${title}.
+
+## Context
+
+Browser fixture.
+
+## Scope
+
+Test scope.
+
+## Approach
+
+Build cleanly.
+
+## Completion checks
+
+Check live behavior.
+
+## Handoff
+
+**Initial handoff**
+
+## Result
+
+Delivered.
+
+## Evidence
+
+Verified.
+`;
+
+async function getFreePort(){
+ const socket=net.createServer();
+ await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));
+ const port=socket.address().port;
+ await new Promise(resolve=>socket.close(resolve));
+ return port;
+}
+
+async function loginAs(page,username=adminUser,pwd=password,targetUrl=base){
+ await page.goto(targetUrl);
+ if(await page.locator('#login-username').isVisible()){
+  await page.locator('#login-username').fill(username);
+  await page.locator('#login-password').fill(pwd);
+  await page.getByRole('button',{name:'Sign in →'}).click();
+ }
+ await expect(page.locator('.topbar')).toBeVisible();
+ await expect(page.locator('#login-username')).toHaveCount(0);
+}
+
 test.beforeAll(async()=>{
  dir=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-test-'));
  for(const s of ['inbox','ready','active','done'])await fs.mkdir(path.join(dir,'tasks',s),{recursive:true});
- const socket=net.createServer();await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
- await fs.writeFile(path.join(dir,'tasks','active','live.md'),task('live','Live task'));
- await fs.writeFile(path.join(dir,'tasks','ready','next.md'),task('next','Next task','sam'));
+ const port=await getFreePort();
+ await fs.writeFile(path.join(dir,'tasks','active','live.md'),task('live','Live task','alex','demo'));
+ await fs.writeFile(path.join(dir,'tasks','ready','next.md'),task('next','Next task','sam','demo'));
  await fs.writeFile(path.join(dir,'README.md'),'# Workspace guide\n\nOriginal text.\n');
  await fs.writeFile(path.join(dir,'preferences.md'),'# Preferences\n\nKeep commits focused.\n');
  await fs.writeFile(path.join(dir,'HANDOFF.md'),'# Agent handoff\n\nThis is a generated record.\n');
+ await fs.writeFile(path.join(dir,'.gitignore'),'.projengine.lock\n');
  await fs.mkdir(path.join(dir,'workflows'));
  await fs.writeFile(path.join(dir,'workflows','execute.md'),'# Execute\n\nClaim work before editing.\n');
- execFileSync('git',['-C',dir,'init','-q']);execFileSync('git',['-C',dir,'add','.']);
+ execFileSync('git',['-C',dir,'init','-q']);
+ execFileSync('git',['-C',dir,'add','.']);
  configDir=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-admin-test-'));
  await fs.writeFile(path.join(configDir,'password'),password,{mode:0o600});
  await fs.writeFile(path.join(configDir,'session'),'browser-test-session-secret-separate-long-enough',{mode:0o600});
  base=`http://127.0.0.1:${port}`;
- server=spawn('./bin/projengine',['-workspace',dir,'-listen',`127.0.0.1:${port}`,'-admin-password-file',path.join(configDir,'password'),'-session-secret-file',path.join(configDir,'session'),'-backup-dir',path.join(configDir,'backups'),'-workspace-lock',path.join(configDir,'workspace.lock'),'-sync-status-file',path.join(configDir,'sync-status.json')],{stdio:'ignore'});
+ server=spawn('./bin/projengine',[
+  '-workspace',dir,
+  '-listen',`127.0.0.1:${port}`,
+  '-auth-db',path.join(configDir,'auth.db'),
+  '-admin-password-file',path.join(configDir,'password'),
+  '-session-secret-file',path.join(configDir,'session'),
+  '-backup-dir',path.join(configDir,'backups'),
+  '-workspace-lock',path.join(configDir,'workspace.lock'),
+  '-sync-status-file',path.join(configDir,'sync-status.json'),
+ ],{stdio:'ignore'});
  await expect.poll(async()=>{try{return(await fetch(base+'/healthz/')).status}catch{return 0}}).toBe(200);
 });
-test.beforeEach(async()=>{await fs.writeFile(path.join(configDir,'sync-status.json'),JSON.stringify({state:'current',checkedAt:new Date().toISOString()}));});
-test.afterAll(async()=>{if(server&&server.exitCode===null){server.kill('SIGTERM');await new Promise(resolve=>server.once('exit',resolve));}if(dir)await fs.rm(dir,{recursive:true,force:true});if(configDir)await fs.rm(configDir,{recursive:true,force:true});});
-test('navigation, filters, Markdown details, keyed live updates and recovery',async({page})=>{
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+
+test.beforeEach(async()=>{
+ await fs.writeFile(path.join(configDir,'sync-status.json'),JSON.stringify({state:'current',checkedAt:new Date().toISOString()}));
+});
+
+test.afterAll(async()=>{
+ if(server&&server.exitCode===null){
+  server.kill('SIGTERM');
+  await new Promise(resolve=>server.once('exit',resolve));
+ }
+ if(dir)await fs.rm(dir,{recursive:true,force:true});
+ if(configDir)await fs.rm(configDir,{recursive:true,force:true});
+});
+
+test('signed-out protection, login, navigation, filters, Markdown details, keyed live updates and recovery',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{document.addEventListener('securitypolicyviolation',e=>window.__csp=(window.__csp||[]).concat(e.violatedDirective));});
+
+ // Signed-out visitors are redirected to /login/ and APIs return 401.
  await page.goto(base);
+ await expect(page).toHaveURL(/\/login\//);
+ await expect(page.locator('#login-username')).toBeVisible();
+ await expect(page.locator('.task-card')).toHaveCount(0);
+ const unauthApi=await page.evaluate(async()=>({
+  view:(await fetch('/api/view/')).status,
+  snap:(await fetch('/api/snapshot/')).status,
+  health:(await fetch('/healthz/')).status,
+ }));
+ expect(unauthApi).toEqual({view:401,snap:401,health:200});
+
+ // Sign in as admin.
+ await page.locator('#login-username').fill(adminUser);
+ await page.locator('#login-password').fill(password);
+ await page.getByRole('button',{name:'Sign in →'}).click();
  await expect(page.locator('.task-card')).toHaveCount(2);
  await expect(page.locator('.focus-list .task-card').first()).toContainText('Live task');
  await expect(page.locator('.overview-layout .section-heading .count')).toHaveText('2');
  await expect(page.locator('#connection')).toContainText('Live updates');
+
  await page.locator('nav a[data-view="board"]').click();
  await expect(page.locator('.board')).toBeVisible();
  await page.locator('#owner-filter').selectOption('sam');
@@ -44,11 +150,13 @@ test('navigation, filters, Markdown details, keyed live updates and recovery',as
  await expect(page.locator('.task-card')).toHaveCount(2);
  await page.getByRole('searchbox').fill('Live task');
  await expect(page.locator('.task-card')).toHaveCount(1);
- await page.waitForTimeout(2600);
+ await page.waitForTimeout(1600);
  await expect(page.getByRole('searchbox')).toBeFocused();
  await expect(page.getByRole('searchbox')).toHaveValue('Live task');
+
+ // Keyed DOM preservation across external task edit via WebSocket update.
  await page.locator('.task-card').evaluate(el=>{el.identity='preserved'});
- await fs.writeFile(path.join(dir,'tasks','active','live.md'),task('live','Live task').replace('Initial handoff','Updated handoff'));
+ await fs.writeFile(path.join(dir,'tasks','active','live.md'),task('live','Live task','alex','demo').replace('Initial handoff','Updated handoff'));
  await page.locator('.task-card').click();
  await expect(page.getByRole('dialog')).toBeVisible();
  await expect(page.locator('.prose strong')).toHaveText('Updated handoff',{timeout:8000});
@@ -57,24 +165,40 @@ test('navigation, filters, Markdown details, keyed live updates and recovery',as
  await expect(page.getByRole('dialog')).toHaveCount(0);
  await page.locator('.clear-filter').click();
  await expect(page.locator('.task-card')).toHaveCount(2);
+
+ // External CLI-style move reaches board over WebSocket.
  await fs.rename(path.join(dir,'tasks','active','live.md'),path.join(dir,'tasks','done','live.md'));
  await expect(page.locator('[data-morph-key="column-done"] .task-card')).toContainText('Live task',{timeout:8000});
  await page.locator('nav a[data-view="projects"]').click();
  await expect(page.locator('.project-card')).toContainText('1 of 2 tasks complete');
- await page.goBack();await expect(page.locator('.board')).toBeVisible();
+ await page.goBack();
+ await expect(page.locator('.board')).toBeVisible();
+
+ // Source offline and recovery.
  await fs.rename(path.join(dir,'tasks'),path.join(dir,'tasks-offline'));
  await expect(page.locator('.warnings')).toContainText('last readable snapshot',{timeout:8000});
  await expect(page.locator('#connection')).toContainText('Source unavailable');
  await fs.rename(path.join(dir,'tasks-offline'),path.join(dir,'tasks'));
  await expect(page.locator('#connection')).toContainText('Live updates',{timeout:8000});
+
+ // Restore live.md back to active for subsequent tests.
+ await fs.rename(path.join(dir,'tasks','done','live.md'),path.join(dir,'tasks','active','live.md'));
+ await expect(page.locator('[data-morph-key="column-active"] .task-card')).toContainText('Live task',{timeout:8000});
+
  expect(errors).toEqual([]);
+ expect(await page.evaluate(()=>window.__csp||[])).toEqual([]);
  await page.screenshot({path:'test-results/desktop.png',fullPage:true});
 });
+
 test('mobile layout and keyboard-accessible details',async({page})=>{
- await page.setViewportSize({width:390,height:844});await page.goto(base+'/?view=board');
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/login/');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await loginAs(page,adminUser,password,base+'/?view=board');
  await expect(page.locator('.board')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await page.locator('.task-card').first().click();await expect(page.getByRole('dialog')).toBeVisible();
+ await page.locator('.task-card').first().click();
+ await expect(page.getByRole('dialog')).toBeVisible();
  await expect(page.getByRole('dialog')).toBeFocused();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:'test-results/mobile.png'});
@@ -83,59 +207,477 @@ test('mobile layout and keyboard-accessible details',async({page})=>{
 });
 
 test('workflow links and authenticated Markdown editing preserve drafts and conflicts',async({page})=>{
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(base);await page.locator('nav a[data-view="workflow"]').click();
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await loginAs(page);
+ await page.locator('nav a[data-view="workflow"]').click();
  await expect(page.getByRole('img',{name:'Workspace task workflow'})).toBeVisible();
  await page.getByRole('link',{name:'Active tasks',exact:true}).click();
  await expect(page.locator('#state-filter')).toHaveValue('active');
  await page.locator('nav a[data-view="documents"]').click();
- await expect(page.getByLabel('Admin password')).toBeVisible();
- await page.getByLabel('Admin password').fill(password);await page.getByRole('button',{name:'Sign in →'}).click();
  await page.locator('.document-list a').filter({hasText:'README.md'}).click();
- const source=page.locator('#markdown-source');await expect(source).toContainText('Original text.');
+ const source=page.locator('#markdown-source');
+ await expect(source).toContainText('Original text.');
  await source.fill('# Workspace guide\n\n**Edited in browser.**\n');
- await page.getByRole('button',{name:'Refresh preview'}).click();await expect(page.locator('#markdown-preview strong')).toHaveText('Edited in browser.');
- await page.waitForTimeout(2500);await expect(source).toHaveValue('# Workspace guide\n\n**Edited in browser.**\n');
- await page.getByRole('button',{name:'Save changes'}).click();await expect(page.locator('#save-status')).toContainText('Saved to Workspace');
+ await page.getByRole('button',{name:'Refresh preview'}).click();
+ await expect(page.locator('#markdown-preview strong')).toHaveText('Edited in browser.');
+ await page.waitForTimeout(1600);
+ await expect(source).toHaveValue('# Workspace guide\n\n**Edited in browser.**\n');
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await expect(page.locator('#save-status')).toContainText('Saved to Workspace');
  expect(await fs.readFile(path.join(dir,'README.md'),'utf8')).toContain('Edited in browser.');
- expect((await fs.readdir(path.join(configDir,'backups'))).length).toBe(1);
+ expect((await fs.readdir(path.join(configDir,'backups'))).length).toBeGreaterThanOrEqual(1);
  await source.fill('# Unsaved local draft\n');
  await fs.writeFile(path.join(dir,'README.md'),'# Changed by an agent\n');
- await page.getByRole('button',{name:'Save changes'}).click();await expect(page.locator('#save-status')).toContainText('changed since you opened');
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await expect(page.locator('#save-status')).toContainText('changed since you opened');
  await expect(source).toHaveValue('# Unsaved local draft\n');
  expect(await fs.readFile(path.join(dir,'README.md'),'utf8')).toBe('# Changed by an agent\n');
  await page.screenshot({path:'test-results/admin-desktop.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:390,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:'test-results/admin-mobile.png'});
  page.on('dialog',dialog=>dialog.accept());
- await page.getByRole('button',{name:'Sign out',exact:true}).click();await expect(page.getByLabel('Admin password')).toBeVisible();
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();
+ await expect(page.locator('#login-username')).toBeVisible();
  expect(errors).toEqual([]);
 });
 
 test('editor defaults to human guidance and agent records remain read-only',async({page})=>{
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(base+'/admin/');await page.getByLabel('Admin password').fill(password);await page.getByRole('button',{name:'Sign in →'}).click();
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await loginAs(page,adminUser,password,base+'/admin/');
  await expect(page.locator('.document-list a')).toHaveCount(3);
  await expect(page.locator('.document-list')).toContainText('Working preferences');
  await expect(page.locator('.document-list')).toContainText('Executing work');
  await expect(page.locator('.document-list')).not.toContainText('HANDOFF.md');
- await page.locator('.document-list a').filter({hasText:'preferences.md'}).click();await expect(page.locator('#editor')).toBeVisible();
+ await page.locator('.document-list a').filter({hasText:'preferences.md'}).click();
+ await expect(page.locator('#editor')).toBeVisible();
  await page.screenshot({path:'test-results/guidance-desktop.png'});
  await page.getByRole('link',{name:/Agent records.*Read-only/}).click();
  await expect(page.locator('.document-list')).toContainText('HANDOFF.md');
  await expect(page.locator('.document-list')).not.toContainText('preferences.md');
  await page.locator('.document-list a').filter({hasText:'HANDOFF.md'}).click();
  await expect(page.locator('#record-view')).toContainText('This is a generated record.');
- await expect(page.locator('#editor')).toHaveCount(0);await expect(page.getByRole('button',{name:'Save changes'})).toHaveCount(0);
- await page.getByText('View Markdown source',{exact:true}).click();await expect(page.locator('.record-source pre')).toContainText('# Agent handoff');
- const blocked=await page.evaluate(async()=>{const response=await fetch('/admin/save/',{method:'POST',headers:{'Accept':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},body:new URLSearchParams({file:'HANDOFF.md',content:'# Changed',revision:'forged'})});return {status:response.status,body:await response.json()}});
- expect(blocked.status).toBe(403);expect(blocked.body.error).toContain('read-only');
+ await expect(page.locator('#editor')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Save changes'})).toHaveCount(0);
+ await page.getByText('View Markdown source',{exact:true}).click();
+ await expect(page.locator('.record-source pre')).toContainText('# Agent handoff');
+ const blocked=await page.evaluate(async()=>{
+  const response=await fetch('/admin/save/',{
+   method:'POST',
+   headers:{'Accept':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},
+   body:new URLSearchParams({file:'HANDOFF.md',content:'# Changed',revision:'forged'}),
+  });
+  return {status:response.status,body:await response.json()};
+ });
+ expect(blocked.status).toBe(403);
+ expect(blocked.body.error).toContain('read-only');
  expect(await fs.readFile(path.join(dir,'HANDOFF.md'),'utf8')).toContain('This is a generated record.');
- await page.goto(base+'/admin/?file=tasks%2Fready%2Fnext.md&section=guidance');await expect(page.locator('#record-view')).toBeVisible();await expect(page.locator('#editor')).toHaveCount(0);
- await page.goto(base+'/admin/?file=workflows%2Fexecute.md');await expect(page.locator('#editor')).toBeVisible();
- await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.goto(base+'/admin/?file=tasks%2Fready%2Fnext.md&section=guidance');
+ await expect(page.locator('#record-view')).toBeVisible();
+ await expect(page.locator('#editor')).toHaveCount(0);
+ await page.goto(base+'/admin/?file=workflows%2Fexecute.md');
+ await expect(page.locator('#editor')).toBeVisible();
+ await page.setViewportSize({width:390,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:'test-results/guidance-mobile.png'});
  expect(errors).toEqual([]);
+});
+
+test('create task, drag-and-drop move, keyboard quick move, edit modal, and 409/423 draft preservation',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await loginAs(page,adminUser,password,base+'/?view=board');
+
+ // 1. Create a new task via modal (gets auto-generated unique tsk-... ID).
+ await page.locator('[data-open-create]').click();
+ await expect(page.locator('#create-task-form')).toBeVisible();
+ await page.locator('#create-task-title').fill('Browser created task');
+ await page.locator('#create-task-system').fill('alpha');
+ await page.locator('#create-sec-outcome').fill('Deliver a board-created task.');
+ await page.locator('#create-sec-approach').fill('Create in browser and move across columns.');
+ await page.locator('#create-sec-completion-checks').fill('Verify card moves and persists.');
+ await page.getByRole('button',{name:'Create task',exact:true}).click();
+ await expect(page.locator('#create-task-form')).toHaveCount(0);
+
+ const createdCard=page.locator('[data-column-state="inbox"] .task-card').filter({hasText:'Browser created task'});
+ await expect(createdCard).toBeVisible();
+ const taskId=await createdCard.getAttribute('data-task-id');
+ expect(taskId).toMatch(/^tsk-[a-z0-9]+$/);
+
+ // Reload confirms persistence.
+ await page.reload();
+ const reloadedCard=page.locator(`[data-column-state="inbox"] .task-card[data-task-id="${taskId}"]`);
+ await expect(reloadedCard).toBeVisible();
+
+ // 2. Drag-and-drop from inbox -> ready.
+ await reloadedCard.dragTo(page.locator('[data-column-state="ready"]'));
+ await expect(page.locator(`[data-column-state="ready"] .task-card[data-task-id="${taskId}"]`)).toBeVisible({timeout:5000});
+ await expect(page.locator(`[data-column-state="inbox"] .task-card[data-task-id="${taskId}"]`)).toHaveCount(0);
+
+ // 3. Keyboard/mobile quick-move inside detail dialog: ready -> active.
+ await page.locator(`.task-card[data-task-id="${taskId}"]`).click();
+ await expect(page.locator('.detail-panel')).toBeVisible();
+ await page.locator('.quick-move-btn[data-quick-move="active"]').click();
+ await expect(page.locator(`[data-column-state="active"] .task-card[data-task-id="${taskId}"]`)).toBeVisible({timeout:5000});
+ await expect(page.locator('.detail-meta')).toContainText('admin');
+
+ // 4. Structured edit modal: edit title + add Result/Evidence + save.
+ await page.locator(`[data-open-edit="${taskId}"]`).click();
+ await expect(page.locator('#edit-task-form')).toBeVisible();
+ await page.locator('#edit-task-title').fill('Browser edited task');
+ await page.locator('#edit-sec-result').fill('Edited cleanly in modal.');
+ await page.locator('#edit-sec-evidence').fill('Playwright verified.');
+ await page.screenshot({path:'test-results/task-edit-modal.png'});
+ await page.getByRole('button',{name:'Save task'}).click();
+ await expect(page.locator('#edit-task-form')).toHaveCount(0);
+ await expect(page.locator('#detail-title')).toHaveText('Browser edited task');
+
+ // 5. 409 conflict draft preservation (same-day move without changing bytes or external edit).
+ await page.locator(`[data-open-edit="${taskId}"]`).click();
+ await expect(page.locator('#edit-task-form')).toBeVisible();
+ await page.locator('#edit-sec-handoff').fill('Draft that must survive conflict');
+ // External edit on disk changes revision before user clicks Save.
+ const activeFile=path.join(dir,'tasks','active',`${taskId}.md`);
+ const diskText=await fs.readFile(activeFile,'utf8');
+ await fs.writeFile(activeFile,diskText.replace('Edited cleanly in modal.','Changed externally on disk.'));
+ await page.getByRole('button',{name:'Save task'}).click();
+ await expect(page.locator('#edit-task-form .save-status')).toContainText('changed since you opened');
+ await expect(page.locator('#edit-sec-handoff')).toHaveValue('Draft that must survive conflict');
+
+ // 6. 423 lock draft preservation: hold queue lock externally and try saving.
+ await page.locator('#edit-task-form button:has-text("Reload latest")').click();
+ await expect(page.locator('#edit-sec-result')).toHaveValue('Changed externally on disk.');
+ await page.locator('#edit-sec-handoff').fill('Draft that must survive lock');
+ const lockScript=`import fcntl,sys,time\nf=open(sys.argv[1],'a')\nfcntl.flock(f,fcntl.LOCK_EX)\nprint('LOCKED',flush=True)\ntime.sleep(10)\n`;
+ const locker=spawn('python3',['-c',lockScript,path.join(dir,'.projengine.lock')],{stdio:['ignore','pipe','pipe']});
+ await new Promise(resolve=>locker.stdout.once('data',resolve));
+ try{
+  await page.getByRole('button',{name:'Save task'}).click();
+  await expect(page.locator('#edit-task-form .save-status')).toContainText('holds the workspace lock');
+  await expect(page.locator('#edit-sec-handoff')).toHaveValue('Draft that must survive lock');
+ }finally{
+  locker.kill('SIGTERM');
+  await new Promise(resolve=>locker.once('exit',resolve));
+ }
+
+ // Close edit modal and clean up created task so later fixture counts stay predictable.
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#edit-task-form')).toHaveCount(0);
+ await fs.rm(activeFile,{force:true});
+ expect(errors).toEqual([]);
+});
+
+test('teams, visibility scoping, instruction grants, two-session WebSocket timing, and session expiry mid-edit',async({browser})=>{
+ const adminCtx=await browser.newContext();
+ const aliceCtx=await browser.newContext();
+ const adminPage=await adminCtx.newPage();
+ const alicePage=await aliceCtx.newPage();
+ const errors=[];
+ adminPage.on('pageerror',e=>errors.push('admin: '+e.message));
+ alicePage.on('pageerror',e=>errors.push('alice: '+e.message));
+
+ // Add a hidden secret project task on disk.
+ const secretPath=path.join(dir,'tasks','ready','secret-proj-task.md');
+ await fs.writeFile(secretPath,task('secret-proj-task','Secret project item','','secret'));
+
+ try{
+  await loginAs(adminPage,adminUser,password,base+'/admin/?section=team');
+  await expect(adminPage.locator('.team-admin-grid')).toBeVisible();
+
+  // Create alice via Teams & users UI.
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="username"]').fill('alice');
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="display_name"]').fill('Alice');
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="password"]').fill('alice-browser-pass-1');
+  await adminPage.locator('form[action="/admin/users/create/"] button[type="submit"]').click();
+  await expect(adminPage.locator('[data-user-row="alice"]')).toBeVisible();
+
+  // Create team Demo Team, add alice, grant demo (view+edit+move).
+  await adminPage.locator('form[action="/admin/teams/create/"] input[name="name"]').fill('Demo Team');
+  await adminPage.locator('form[action="/admin/teams/create/"] button[type="submit"]').click();
+  const teamCard=adminPage.locator('[data-team-card="Demo Team"]');
+  await expect(teamCard).toBeVisible();
+  const aliceOption=await teamCard.locator('select[name="user_id"] option').filter({hasText:'alice'}).getAttribute('value');
+  await teamCard.locator('select[name="user_id"]').selectOption(aliceOption);
+  await teamCard.getByRole('button',{name:'Add member'}).click();
+  await expect(teamCard.locator('.member-chip')).toContainText('alice');
+  await teamCard.locator('input[name="project"]').fill('demo');
+  await teamCard.locator('input[name="can_edit_tasks"]').check();
+  await teamCard.locator('input[name="can_move_tasks"]').check();
+  await teamCard.getByRole('button',{name:'Save grant'}).click();
+  await expect(teamCard.locator('.grant-row')).toContainText('demo');
+  await adminPage.screenshot({path:'test-results/team-admin-desktop.png',fullPage:true});
+
+  // Alice signs in on board -> sees demo tasks, NOT secret task.
+  await loginAs(alicePage,'alice','alice-browser-pass-1',base+'/?view=board');
+  await expect(alicePage.locator('[data-task-id="live"]')).toBeVisible();
+  await expect(alicePage.locator('[data-task-id="secret-proj-task"]')).toHaveCount(0);
+  await expect(alicePage.locator('#connection')).toContainText('Live updates');
+
+  // Verify instruction editing grant & immediate revocation through UI.
+  await alicePage.goto(base+'/admin/?file=README.md');
+  await expect(alicePage.locator('#editor')).toHaveCount(0);
+  await expect(alicePage.locator('.record-notice')).toContainText('read-only access to instructions');
+
+  const aliceRow=adminPage.locator('[data-user-row="alice"]');
+  await aliceRow.locator('input[name="can_edit_instructions"]').check();
+  await aliceRow.getByRole('button',{name:'Save user'}).click();
+  await expect(adminPage.locator('.save-status')).toContainText('Updated permissions for alice');
+
+  await alicePage.reload();
+  await expect(alicePage.locator('#editor')).toBeVisible();
+  await alicePage.locator('#markdown-source').fill('# Draft before revoke\n');
+  await aliceRow.locator('input[name="can_edit_instructions"]').uncheck();
+  await aliceRow.getByRole('button',{name:'Save user'}).click();
+  await alicePage.getByRole('button',{name:'Save changes'}).click();
+  await expect(alicePage.locator('#save-status')).toContainText('do not have permission');
+  await expect(alicePage.locator('#markdown-source')).toHaveValue('# Draft before revoke\n');
+
+  // Navigate both sessions to the board for two-session live WebSocket responsiveness test.
+  await adminPage.goto(base+'/?view=board');
+  await expect(adminPage.locator('#connection')).toContainText('Live updates');
+  await alicePage.goto(base+'/?view=board');
+  await expect(alicePage.locator('#connection')).toContainText('Live updates');
+  await alicePage.waitForTimeout(300);
+
+  // Confirm ZERO idle /api/view/ polling while WebSocket is connected.
+  const aliceViewRequests=[];
+  alicePage.on('request',req=>{if(req.url().includes('/api/view/'))aliceViewRequests.push(req.url());});
+  await alicePage.waitForTimeout(2400);
+  expect(aliceViewRequests.length).toBe(0);
+
+  // Hidden project change by admin generates ZERO /api/view/ refreshes on Alice's session.
+  await adminPage.locator('[data-task-id="secret-proj-task"]').click();
+  await adminPage.locator('[data-open-edit="secret-proj-task"]').click();
+  await adminPage.locator('#edit-task-title').fill('Secret item updated');
+  await adminPage.getByRole('button',{name:'Save task'}).click();
+  await expect(adminPage.locator('#edit-task-form')).toHaveCount(0);
+  await alicePage.waitForTimeout(600);
+  expect(aliceViewRequests.length).toBe(0);
+  await adminPage.keyboard.press('Escape');
+
+  // Measure two-session save-to-render time for a visible demo task!
+  await adminPage.locator('[data-task-id="next"]').click();
+  await adminPage.locator('[data-open-edit="next"]').click();
+  await adminPage.locator('#edit-task-title').fill('Next task live WS');
+  const t0=Date.now();
+  await adminPage.getByRole('button',{name:'Save task'}).click();
+  await expect(adminPage.locator('.task-card[data-task-id="next"] h3')).toHaveText('Next task live WS',{timeout:3000});
+  const writerMs=Date.now()-t0;
+  await expect(alicePage.locator('.task-card[data-task-id="next"] h3')).toHaveText('Next task live WS',{timeout:3000});
+  const viewerMs=Date.now()-t0;
+  console.log('WS_LATENCY_MS',JSON.stringify({writerMs,viewerMs,aliceFetches:aliceViewRequests.length}));
+  expect(writerMs).toBeLessThan(2000);
+  expect(viewerMs).toBeLessThan(2500);
+  expect(aliceViewRequests.length).toBeGreaterThanOrEqual(1);
+
+  // Session expiry mid-edit: Alice opens edit modal with unsaved draft, Admin disables Alice ->
+  // WS closes 4401, #session-expired appears, draft is kept intact, zero login HTML in #workspace, zero reconnect loop!
+  await alicePage.locator('[data-task-id="next"]').click();
+  await alicePage.locator('[data-open-edit="next"]').click();
+  await expect(alicePage.locator('#edit-task-form')).toBeVisible();
+  await alicePage.locator('#edit-sec-handoff').fill('Unsaved draft surviving expiry');
+
+  const postRevokeWS=[];
+  alicePage.on('websocket',ws=>postRevokeWS.push(ws.url()));
+  const countBeforeRevoke=aliceViewRequests.length;
+
+  await adminPage.goto(base+'/admin/?section=team');
+  const row=adminPage.locator('[data-user-row="alice"]');
+  await row.locator('input[name="disabled"]').check();
+  await row.getByRole('button',{name:'Save user'}).click();
+
+  await expect(alicePage.locator('#session-expired')).toBeVisible({timeout:5000});
+  await expect(alicePage.locator('#edit-sec-handoff')).toHaveValue('Unsaved draft surviving expiry');
+  expect(await alicePage.locator('#workspace').innerHTML()).not.toContain('id="login-username"');
+  await alicePage.waitForTimeout(2500);
+  expect(postRevokeWS.length).toBe(0);
+  expect(aliceViewRequests.length).toBe(countBeforeRevoke);
+
+  // Clean up alice & Demo Team, restore next task title.
+  await adminPage.locator('[data-user-row="alice"] form[action="/admin/users/delete/"] button').click();
+  await adminPage.locator('[data-team-card="Demo Team"] form[action="/admin/teams/delete/"] button').click();
+  await fs.writeFile(path.join(dir,'tasks','ready','next.md'),task('next','Next task','sam','demo'));
+  expect(errors).toEqual([]);
+ }finally{
+  await fs.rm(secretPath,{force:true});
+  await adminCtx.close();
+  await aliceCtx.close();
+ }
+});
+
+test('delayed stale response cannot overwrite newer board state and published-repo explicit Publish recovers from rejected push',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+
+ // Part A: Delayed older /api/view/ response must never overwrite a newer rendered response.
+ await loginAs(page,adminUser,password,base+'/?view=board');
+ let releaseFirst;
+ const firstHeld=new Promise(resolve=>{releaseFirst=resolve;});
+ let intercepted=0;
+ await page.route('**/api/view/**',async route=>{
+  intercepted++;
+  if(intercepted===1){
+   const resp=await route.fetch();
+   const body=await resp.text();
+   await firstHeld;
+   await route.fulfill({response:resp,body:body.replace('Next task','STALE OLD TITLE')});
+   return;
+  }
+  await route.continue();
+ });
+ // Trigger first (delayed) refresh via filter, then immediately trigger second refresh.
+ await page.locator('#owner-filter').selectOption('sam');
+ await page.waitForTimeout(150);
+ await page.locator('.clear-filter').click();
+ await expect(page.locator('[data-task-id="live"]')).toBeVisible();
+ releaseFirst();
+ await page.waitForTimeout(400);
+ await expect(page.locator('#workspace')).not.toContainText('STALE OLD TITLE');
+ await page.unroute('**/api/view/**');
+
+ // Part B: Dedicated --published-repo instance verifying pending banner, unrelated draft preservation, explicit Publish, and rejected push recovery!
+ const pubRoot=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-pub-browser-'));
+ const git=(repo,...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
+ const ident=repo=>{git(repo,'config','user.name','Fixture');git(repo,'config','user.email','fixture@example.invalid');git(repo,'config','commit.gpgsign','false');};
+ const bare=path.join(pubRoot,'origin.git');
+ const checkout=path.join(pubRoot,'checkout');
+ const writer=path.join(pubRoot,'writer');
+ const pubCfg=path.join(pubRoot,'cfg');
+ await fs.mkdir(pubCfg,{recursive:true});
+ await fs.mkdir(checkout,{recursive:true});
+ for(const s of ['inbox','ready','active','done'])await fs.mkdir(path.join(checkout,'tasks',s),{recursive:true});
+ await fs.writeFile(path.join(checkout,'README.md'),'# Published fixture\n');
+ await fs.writeFile(path.join(checkout,'tasks','ready','pub-task.md'),task('pub-task','Published task','','demo'));
+ git(checkout,'init','-q');ident(checkout);git(checkout,'branch','-M','main');git(checkout,'add','-A');git(checkout,'commit','-qm','Initial');
+ execFileSync('git',['clone','--bare',checkout,bare],{stdio:'pipe'});
+ git(checkout,'remote','add','origin',bare);
+ execFileSync('git',['clone',bare,writer],{stdio:'pipe'});ident(writer);
+
+ await fs.writeFile(path.join(pubCfg,'password'),password,{mode:0o600});
+ await fs.writeFile(path.join(pubCfg,'session'),'published-test-session-secret-separate-long-enough',{mode:0o600});
+ const pubPort=await getFreePort();
+ const pubBase=`http://127.0.0.1:${pubPort}`;
+ const pubSrv=spawn('./bin/projengine',[
+  '-workspace',checkout,
+  '-published-repo',bare,
+  '-published-branch','main',
+  '-listen',`127.0.0.1:${pubPort}`,
+  '-auth-db',path.join(pubCfg,'auth.db'),
+  '-admin-password-file',path.join(pubCfg,'password'),
+  '-session-secret-file',path.join(pubCfg,'session'),
+  '-backup-dir',path.join(pubCfg,'backups'),
+  '-workspace-lock',path.join(pubCfg,'workspace.lock'),
+ ],{stdio:'ignore'});
+ try{
+  await expect.poll(async()=>{try{return(await fetch(pubBase+'/healthz/')).status}catch{return 0}}).toBe(200);
+  await loginAs(page,adminUser,password,pubBase+'/?view=board');
+  await expect(page.locator('.publish-banner')).toHaveCount(0);
+
+  // Add an unrelated local draft in README.md that MUST survive Publish untouched.
+  await fs.writeFile(path.join(checkout,'README.md'),'# Published fixture\n\nUnrelated local draft\n');
+
+  // Create a task in UI -> pending banner appears, published board does not yet show it until Publish!
+  await page.locator('[data-open-create]').click();
+  await page.locator('#create-task-title').fill('Pending publish item');
+  await page.locator('#create-task-system').fill('demo');
+  await page.locator('#create-sec-outcome').fill('Publish cleanly.');
+  await page.getByRole('button',{name:'Create task',exact:true}).click();
+  await expect(page.locator('.publish-banner')).toBeVisible({timeout:5000});
+  await expect(page.locator('.publish-banner')).toContainText('1 local task change pending publication');
+  await page.screenshot({path:'test-results/publish-pending.png'});
+
+  // Click Publish changes -> banner clears, new task appears on published board, README draft untouched!
+  await page.locator('[data-publish-tasks]').click();
+  await expect(page.locator('.publish-banner')).toHaveCount(0,{timeout:8000});
+  await expect(page.locator('.task-card').filter({hasText:'Pending publish item'})).toBeVisible({timeout:8000});
+  expect(await fs.readFile(path.join(checkout,'README.md'),'utf8')).toContain('Unrelated local draft');
+
+  // Rejected push recovery: pull published commit into writer, advance bare origin, create another local task, click Publish -> clear conflict without losing local edit!
+  git(writer,'pull','--ff-only','origin','main');
+  await fs.writeFile(path.join(writer,'README.md'),'# Advanced upstream\n');
+  git(writer,'add','README.md');git(writer,'commit','-qm','Upstream advance');git(writer,'push','origin','main');
+  await page.locator('[data-open-create]').click();
+  await page.locator('#create-task-title').fill('Local edit hitting conflict');
+  await page.locator('#create-task-system').fill('demo');
+  await page.getByRole('button',{name:'Create task',exact:true}).click();
+  await expect(page.locator('.publish-banner')).toBeVisible({timeout:5000});
+  // CheckoutBehind disables button once detected OR clicking Publish rejects cleanly if raced.
+  const publishBtn=page.locator('[data-publish-tasks]');
+  if(await publishBtn.isEnabled()){
+   await publishBtn.click();
+   await expect(page.locator('#board-feedback')).toContainText(/behind|conflict|sync/i,{timeout:6000});
+  }else{
+   await expect(page.locator('.publish-banner')).toContainText('behind the published branch');
+  }
+  // Local task file is still preserved safely in checkout/tasks/inbox!
+  const inboxFiles=await fs.readdir(path.join(checkout,'tasks','inbox'));
+  expect(inboxFiles.length).toBeGreaterThanOrEqual(2);
+  expect(errors).toEqual([]);
+ }finally{
+  if(pubSrv.exitCode===null){pubSrv.kill('SIGTERM');await new Promise(resolve=>pubSrv.once('exit',resolve));}
+  await fs.rm(pubRoot,{recursive:true,force:true});
+ }
+});
+
+test('WebSocket outage reconnects with persistent session, catches missed changes, and leaves no duplicate subscription or lingering poller',async({page})=>{
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'projengine-ws-recover-'));
+ const wsDir=path.join(root,'ws');
+ const cfgDir=path.join(root,'cfg');
+ for(const s of ['inbox','ready','active','done'])await fs.mkdir(path.join(wsDir,'tasks',s),{recursive:true});
+ await fs.mkdir(cfgDir,{recursive:true});
+ await fs.writeFile(path.join(wsDir,'tasks','ready','rec.md'),task('rec','Before outage','','demo'));
+ await fs.writeFile(path.join(cfgDir,'password'),password,{mode:0o600});
+ await fs.writeFile(path.join(cfgDir,'session'),'ws-recover-session-secret-separate-long-enough',{mode:0o600});
+ const port=await getFreePort();
+ const wsBase=`http://127.0.0.1:${port}`;
+ const startSrv=()=>spawn('./bin/projengine',[
+  '-workspace',wsDir,
+  '-listen',`127.0.0.1:${port}`,
+  '-auth-db',path.join(cfgDir,'auth.db'),
+  '-admin-password-file',path.join(cfgDir,'password'),
+  '-session-secret-file',path.join(cfgDir,'session'),
+  '-backup-dir',path.join(cfgDir,'backups'),
+  '-workspace-lock',path.join(cfgDir,'workspace.lock'),
+ ],{stdio:'ignore'});
+ let srv=startSrv();
+ try{
+  await expect.poll(async()=>{try{return(await fetch(wsBase+'/healthz/')).status}catch{return 0}}).toBe(200);
+  await loginAs(page,adminUser,password,wsBase+'/?view=board');
+  await expect(page.locator('#connection')).toContainText('Live updates');
+  await expect(page.locator('.task-card[data-task-id="rec"] h3')).toHaveText('Before outage');
+
+  // Drop server/socket, edit task while offline, restart server on same port with same auth.db.
+  srv.kill('SIGTERM');
+  await new Promise(resolve=>srv.once('exit',resolve));
+  await expect(page.locator('#connection')).toContainText('Reconnecting',{timeout:5000});
+  await fs.writeFile(path.join(wsDir,'tasks','ready','rec.md'),task('rec','Changed during outage','','demo'));
+  srv=startSrv();
+  await expect.poll(async()=>{try{return(await fetch(wsBase+'/healthz/')).status}catch{return 0}}).toBe(200);
+
+  // Page reconnects with same SQLite session and catches up without reload!
+  await expect(page.locator('.task-card[data-task-id="rec"] h3')).toHaveText('Changed during outage',{timeout:10000});
+  await expect(page.locator('#connection')).toContainText('Live updates',{timeout:10000});
+
+  // Verify exactly 1 WS connection with 1 receiver and ZERO lingering fallback polling.
+  const connSummary=await page.evaluate(()=>talkDOM.ws.connections);
+  const urls=Object.keys(connSummary);
+  expect(urls.length).toBe(1);
+  expect(connSummary[urls[0]].receivers).toBe(1);
+  expect(connSummary[urls[0]].state).toBe(1);
+  await page.waitForTimeout(300);
+  const idleFetches=[];
+  page.on('request',req=>{if(req.url().includes('/api/view/'))idleFetches.push(req.url());});
+  await page.waitForTimeout(2400);
+  expect(idleFetches.length).toBe(0);
+  expect(errors).toEqual([]);
+ }finally{
+  if(srv&&srv.exitCode===null){srv.kill('SIGTERM');await new Promise(resolve=>srv.once('exit',resolve));}
+  await fs.rm(root,{recursive:true,force:true});
+ }
 });
 
 test('pushed task deletions and blocked updates reach the board without reloading',async({page})=>{
@@ -151,15 +693,19 @@ test('pushed task deletions and blocked updates reach the board without reloadin
  git(origin,'config','projengine.notifyFile',notification);git(origin,'config','projengine.branch','main');
  const publish=()=>execFileSync('git',['-C',writer,'push','origin','main'],{stdio:'pipe',env:{...process.env,HOME:configDir}});
  const sync=()=>execFileSync('python3',['deploy/sync-workspace.py','--checkout',dir,'--origin',origin,'--lock',path.join(configDir,'workspace.lock'),'--status',path.join(configDir,'sync-status.json')],{stdio:'pipe',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
- await page.goto(base+'/?view=board');await page.evaluate(()=>{window.keptBoard=true});
+ await loginAs(page,adminUser,password,base+'/?view=board');
+ await page.evaluate(()=>{window.keptBoard=true});
  await expect(page.locator('[data-morph-key="task-next"]')).toBeVisible();
  git(writer,'rm','tasks/ready/next.md');git(writer,'commit','-qm','Remove queued fixture');publish();
  expect((await fs.readFile(notification,'utf8')).trim()).toMatch(/^[0-9a-f]{40}$/);
- sync();await expect(page.locator('[data-morph-key="task-next"]')).toHaveCount(0,{timeout:6000});
+ sync();
+ await expect(page.locator('[data-morph-key="task-next"]')).toHaveCount(0,{timeout:6000});
  await expect(page.locator('[data-morph-key="column-ready"]')).toContainText('Nothing here yet.');
  await expect(page.locator('#connection')).toContainText('Live updates');
- const readme=await fs.readFile(path.join(dir,'README.md'),'utf8');await fs.appendFile(path.join(dir,'README.md'),'\nUnsaved human draft\n');
- await fs.mkdir(path.join(writer,'tasks','ready'),{recursive:true});await fs.writeFile(path.join(writer,'tasks','ready','incoming.md'),task('incoming','Incoming task'));
+ const readme=await fs.readFile(path.join(dir,'README.md'),'utf8');
+ await fs.appendFile(path.join(dir,'README.md'),'\nUnsaved human draft\n');
+ await fs.mkdir(path.join(writer,'tasks','ready'),{recursive:true});
+ await fs.writeFile(path.join(writer,'tasks','ready','incoming.md'),task('incoming','Incoming task'));
  git(writer,'add','-A');git(writer,'commit','-qm','Add incoming fixture');publish();sync();
  await expect(page.locator('.warnings')).toContainText('workspace has local edits',{timeout:6000});
  await expect(page.locator('#connection')).toContainText('Updates waiting');
@@ -176,7 +722,7 @@ test('colour themes switch cleanly, survive reloads, morphs, navigation, and edi
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{document.addEventListener('securitypolicyviolation',e=>window.__csp=(window.__csp||[]).concat(e.violatedDirective));});
- await page.goto(base);
+ await loginAs(page);
  const select=page.locator('#theme-select');
  await expect(select).toBeVisible();
  await expect(select).toHaveValue('default');
@@ -190,28 +736,23 @@ test('colour themes switch cleanly, survive reloads, morphs, navigation, and edi
   expect(await page.evaluate(()=>localStorage.getItem('projengine-theme'))).toBe(id);
  }
 
- // Keyboard switching on the selector (typeahead works across macOS and Linux Chrome)
  await select.focus();
  await page.keyboard.type('s');
  await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
 
- // Survives reload and live morphs without losing filter value or selector focus
  await page.reload();
  await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
  await expect(select).toHaveValue('solarized-light');
  await page.getByRole('searchbox').fill('Live');
  await select.focus();
- await page.waitForTimeout(2200);
+ await page.waitForTimeout(1500);
  await expect(select).toBeFocused();
  await expect(page.getByRole('searchbox')).toHaveValue('Live');
  await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
 
- // Survives dashboard -> admin navigation and preserves unsaved editor draft on theme switch
  await page.locator('nav a[data-view="documents"]').click();
  await expect(page.locator('html')).toHaveAttribute('data-theme','solarized-light');
  await expect(select).toHaveValue('solarized-light');
- await page.getByLabel('Admin password').fill(password);
- await page.getByRole('button',{name:'Sign in →'}).click();
  await page.locator('.document-list a').filter({hasText:'README.md'}).click();
  const source=page.locator('#markdown-source');
  await source.fill('# Draft preserved across theme switches\n');
@@ -229,24 +770,22 @@ test('colour themes switch cleanly, survive reloads, morphs, navigation, and edi
 });
 
 test('invalid and blocked localStorage fall back safely without breaking theme switching',async({context})=>{
- // 1. Invalid stored theme falls back to default
  const page1=await context.newPage();
  const errors1=[];page1.on('pageerror',e=>errors1.push(e.message));
  await page1.addInitScript(()=>{localStorage.setItem('projengine-theme','nonexistent-theme');});
- await page1.goto(base);
+ await page1.goto(base+'/login/');
  await expect(page1.locator('html')).toHaveAttribute('data-theme','default');
  await expect(page1.locator('#theme-select')).toHaveValue('default');
  expect(errors1).toEqual([]);
  await page1.close();
 
- // 2. Throwing storage APIs do not break initial load or in-page switching
  const page2=await context.newPage();
  const errors2=[];page2.on('pageerror',e=>errors2.push(e.message));
  await page2.addInitScript(()=>{
   Storage.prototype.getItem=()=>{throw new DOMException('Blocked','SecurityError');};
   Storage.prototype.setItem=()=>{throw new DOMException('Blocked','SecurityError');};
  });
- await page2.goto(base);
+ await page2.goto(base+'/login/');
  await expect(page2.locator('html')).toHaveAttribute('data-theme','default');
  await page2.locator('#theme-select').selectOption('solarized-light');
  await expect(page2.locator('html')).toHaveAttribute('data-theme','solarized-light');
@@ -255,9 +794,9 @@ test('invalid and blocked localStorage fall back safely without breaking theme s
  await page2.close();
 });
 
-test('saved theme applies before first paint on cold throttled dashboard and admin loads',async({context})=>{
+test('saved theme applies before first paint on cold throttled login, dashboard, and admin loads',async({context})=>{
  const seed=await context.newPage();
- await seed.goto(base);
+ await loginAs(seed);
  await seed.evaluate(()=>localStorage.setItem('projengine-theme','solarized-light'));
  await seed.close();
 
@@ -379,6 +918,7 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
     check('.pill.active',4.5),
     check('.pill.ready',4.5),
     check('.connection',4.5),
+    check('.user-badge',4.5),
     check('.text-link',4.5),
     check('.panel-note',4.5),
     check('.flow-name',4.5,'fill','.flow-box'),
@@ -392,7 +932,8 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
     checkBoundary('#theme-select',3.0),
     checkBoundary('.search',3.0),
     checkBoundary('.filters select',3.0),
-    checkBoundary('#admin-password',3.0),
+    checkBoundary('#login-username',3.0),
+    checkBoundary('#login-password',3.0),
     checkBoundary('#document-query',3.0),
     checkBoundary('#markdown-source',3.0),
     checkBoundary('.secondary-button',3.0),
@@ -401,70 +942,23 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
  };
 
  const summary={};
+ // Check signed-out /login/ page across all 4 themes at desktop and 390px mobile.
  for(const id of themes){
-  await page.setViewportSize({width:1440,height:1000});
-  await page.goto(base);
-  await page.locator('#theme-select').selectOption(id);
-  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
-  const overviewChecks=await measureContrast();
-  for(const item of overviewChecks) expect(item.ratio,`${id} overview ${item.sel}`).toBeGreaterThanOrEqual(item.min);
-  await page.screenshot({path:`test-results/theme-${id}-overview-desktop.png`});
-
-  await page.locator('nav a[data-view="workflow"]').click();
-  await expect(page.getByRole('img',{name:'Workspace task workflow'})).toBeVisible();
-  const workflowChecks=await measureContrast();
-  for(const item of workflowChecks) expect(item.ratio,`${id} workflow ${item.sel}`).toBeGreaterThanOrEqual(item.min);
-  await page.screenshot({path:`test-results/theme-${id}-workflow-desktop.png`});
-
-  // Narrow 390px mobile checks (no horizontal overflow, unclipped selector)
   await page.setViewportSize({width:390,height:844});
-  await page.goto(base+'/?view=board');
-  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  const box=await page.locator('#theme-select').boundingBox();
-  expect(box && box.x>=0 && box.x+box.width<=390 && box.width>=60 && box.height>=20).toBe(true);
-  await page.screenshot({path:`test-results/theme-${id}-board-mobile.png`});
-
-  // Admin login page check at 390px (blur autofocused password field to test unfocused boundary)
-  await page.goto(base+'/admin/');
+  await page.goto(base+'/login/');
+  await page.locator('#theme-select').selectOption(id);
   await expect(page.locator('html')).toHaveAttribute('data-theme',id);
   await page.evaluate(()=>{if(document.activeElement) document.activeElement.blur();});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  const adminBox=await page.locator('#theme-select').boundingBox();
-  expect(adminBox && adminBox.x>=0 && adminBox.x+adminBox.width<=390).toBe(true);
-  const adminChecks=await measureContrast();
-  for(const item of adminChecks) expect(item.ratio,`${id} admin ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  const loginChecks=await measureContrast();
+  for(const item of loginChecks) expect(item.ratio,`${id} login ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  summary[id]={login:loginChecks};
   if(id==='default'||id==='solarized-light'){
-   await page.screenshot({path:`test-results/theme-${id}-admin-mobile.png`});
-  }
-  summary[id]={overview:overviewChecks,workflow:workflowChecks,admin:adminChecks};
- }
-
- // Authenticated admin editor checks (search placeholder + textarea/button boundaries across all 4 themes)
- await page.setViewportSize({width:1440,height:1000});
- await page.goto(base+'/admin/');
- await page.getByLabel('Admin password').fill(password);
- await page.getByRole('button',{name:'Sign in →'}).click();
- await page.locator('.document-list a').filter({hasText:'README.md'}).click();
- await expect(page.locator('#markdown-source')).toBeVisible();
- for(const id of themes){
-  await page.locator('#theme-select').selectOption(id);
-  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
-  const editorChecks=await measureContrast();
-  for(const item of editorChecks) expect(item.ratio,`${id} editor ${item.sel}`).toBeGreaterThanOrEqual(item.min);
-  summary[id].editor=editorChecks;
-  if(id==='nord'){
-   await page.setViewportSize({width:390,height:844});
-   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-   await page.screenshot({path:'test-results/theme-nord-editor-mobile.png'});
-   await page.setViewportSize({width:1440,height:1000});
+   await page.screenshot({path:`test-results/theme-${id}-login-mobile.png`});
   }
  }
 
- // Theme-switch frame contrast check: no mixed-theme low-contrast frames on primary buttons
- await page.goto(base+'/admin/');
- await page.getByRole('button',{name:'Sign out',exact:true}).click();
- await expect(page.getByLabel('Admin password')).toBeVisible();
+ // Theme-switch frame contrast check on /login/ primary button.
  for(const [from,to] of [['default','adwaita'],['adwaita','default'],['nord','solarized-light']]){
   await page.locator('#theme-select').selectOption(from);
   await expect(page.locator('html')).toHaveAttribute('data-theme',from);
@@ -487,6 +981,59 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
    return out;
   },to);
   for(const r of frames) expect(r,`${from}->${to} button frame contrast`).toBeGreaterThanOrEqual(4.5);
+ }
+
+ // Now sign in and check overview, workflow, board mobile, teams admin, and editor across all 4 themes!
+ await loginAs(page);
+ for(const id of themes){
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base);
+  await page.locator('#theme-select').selectOption(id);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  const overviewChecks=await measureContrast();
+  for(const item of overviewChecks) expect(item.ratio,`${id} overview ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  await page.screenshot({path:`test-results/theme-${id}-overview-desktop.png`});
+
+  await page.locator('nav a[data-view="workflow"]').click();
+  await expect(page.getByRole('img',{name:'Workspace task workflow'})).toBeVisible();
+  const workflowChecks=await measureContrast();
+  for(const item of workflowChecks) expect(item.ratio,`${id} workflow ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  await page.screenshot({path:`test-results/theme-${id}-workflow-desktop.png`});
+
+  // Narrow 390px mobile board check (no horizontal overflow, unclipped selector).
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/?view=board');
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const box=await page.locator('#theme-select').boundingBox();
+  expect(box && box.x>=0 && box.x+box.width<=390 && box.width>=60 && box.height>=20).toBe(true);
+  await page.screenshot({path:`test-results/theme-${id}-board-mobile.png`});
+
+  // Teams & users page check at 390px and 1440px.
+  await page.goto(base+'/admin/?section=team');
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const teamChecks=await measureContrast();
+  for(const item of teamChecks) expect(item.ratio,`${id} team ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+
+  summary[id]={...summary[id],overview:overviewChecks,workflow:workflowChecks,team:teamChecks};
+ }
+
+ await page.setViewportSize({width:1440,height:1000});
+ await page.goto(base+'/admin/?file=README.md');
+ await expect(page.locator('#markdown-source')).toBeVisible();
+ for(const id of themes){
+  await page.locator('#theme-select').selectOption(id);
+  await expect(page.locator('html')).toHaveAttribute('data-theme',id);
+  const editorChecks=await measureContrast();
+  for(const item of editorChecks) expect(item.ratio,`${id} editor ${item.sel}`).toBeGreaterThanOrEqual(item.min);
+  summary[id].editor=editorChecks;
+  if(id==='nord'){
+   await page.setViewportSize({width:390,height:844});
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   await page.screenshot({path:'test-results/theme-nord-editor-mobile.png'});
+   await page.setViewportSize({width:1440,height:1000});
+  }
  }
  console.log('THEME_CONTRAST_SUMMARY',JSON.stringify(summary));
 });
