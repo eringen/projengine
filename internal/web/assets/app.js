@@ -1,11 +1,117 @@
-/* ProjEngine: TalkDOM owns requests and keyed DOM updates. */
+/* ProjEngine: TalkDOM owns WebSocket updates and keyed DOM morphs. */
 (() => {
   'use strict';
   document.documentElement.classList.add('js');
+
   const workspace = document.querySelector('#workspace');
   const connection = document.querySelector('#connection');
-  const error = document.querySelector('#connection-error');
-  let timer, focusedDialog, returnFocus;
+  const connError = document.querySelector('#connection-error');
+  const sessionExpiredBanner = document.querySelector('#session-expired');
+  const wsSignal = document.querySelector('#ws-signal');
+  const modalHost = document.querySelector('#task-modal-host');
+  if (!workspace || !connection) return;
+
+  const TRANSITIONS = {
+    inbox: ['ready'],
+    ready: ['inbox', 'active'],
+    active: ['ready', 'done'],
+    done: ['ready'],
+  };
+  const SECTIONS = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks', 'Handoff', 'Result', 'Evidence'];
+  const AREAS = ['code', 'infra', 'home', 'ops', 'docs'];
+
+  const wsURL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws/';
+
+  let filterTimer = null;
+  let focusedDialog = null;
+  let returnFocus = null;
+  let wsConnected = false;
+  let wsHadOpen = false;
+  let authExpired = false;
+  let fallbackTimer = null;
+  let connectWatchdog = null;
+  let pendingRefresh = false;
+  let wsRefreshInFlight = false;
+  let requestSeq = 0;
+  let appliedSeq = 0;
+  let isDragging = false;
+  let dragTask = null;
+  let modalOpen = false;
+  let modalDirty = false;
+  let modalReturnFocus = null;
+  let lastFeedback = null;
+
+  function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') || '' : '';
+  }
+
+  function showFeedback(text, isError) {
+    lastFeedback = text ? { text, isError: Boolean(isError) } : null;
+    applyFeedback();
+  }
+
+  function applyFeedback() {
+    const bar = workspace.querySelector('#board-feedback');
+    const detailStatus = workspace.querySelector('#detail-status');
+    if (bar) {
+      if (lastFeedback && lastFeedback.text) {
+        bar.textContent = lastFeedback.text;
+        bar.classList.toggle('has-error', lastFeedback.isError);
+        bar.hidden = false;
+      } else {
+        bar.textContent = '';
+        bar.classList.remove('has-error');
+        bar.hidden = true;
+      }
+    }
+    if (detailStatus && lastFeedback && lastFeedback.text) {
+      detailStatus.textContent = lastFeedback.text;
+      detailStatus.classList.toggle('has-error', lastFeedback.isError);
+    }
+  }
+
+  function setConnectionStatus(mode, text) {
+    connection.classList.toggle('offline', mode === 'offline');
+    connection.classList.toggle('waiting', mode === 'waiting');
+    connection.lastChild.textContent = ' ' + text;
+  }
+
+  function stopFallbackPolling() {
+    if (fallbackTimer) {
+      clearInterval(fallbackTimer);
+      fallbackTimer = null;
+    }
+  }
+
+  function startFallbackPolling() {
+    if (authExpired || wsConnected || fallbackTimer) return;
+    fallbackTimer = setInterval(() => {
+      if (authExpired || wsConnected || document.hidden) return;
+      refresh(workspace, { fromWS: true }).catch(() => {});
+    }, 1000);
+  }
+
+  function handleAuthExpired() {
+    if (authExpired) return;
+    authExpired = true;
+    wsConnected = false;
+    stopFallbackPolling();
+    if (connectWatchdog) {
+      clearTimeout(connectWatchdog);
+      connectWatchdog = null;
+    }
+    if (wsSignal) {
+      wsSignal.setAttribute('receiver', 'ws-signal');
+    }
+    if (window.talkDOM && talkDOM.ws) {
+      talkDOM.ws.disconnect(wsURL);
+    }
+    if (connError) connError.hidden = true;
+    if (sessionExpiredBanner) sessionExpiredBanner.hidden = false;
+    setConnectionStatus('offline', 'Session expired');
+  }
+
   function sync() {
     const content = workspace.querySelector('.workspace-content');
     if (!content) return;
@@ -14,76 +120,726 @@
       link.classList.toggle('selected', active);
       if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
     });
-    document.querySelector('#breadcrumb').textContent = ({overview:'Overview',board:'Task board',projects:'Projects',activity:'Activity',workflow:'Workflow'})[content.dataset.view];
-    const online = content.dataset.available === 'true';
-    const pending = Boolean(content.dataset.syncState && content.dataset.syncState !== 'current');
-    connection.classList.toggle('offline', !online);
-    connection.classList.toggle('waiting', online && pending);
-    connection.lastChild.textContent = !online ? ' Source unavailable' : pending ? ' Updates waiting' : ' Live updates';
-    error.hidden = true;
+    const bc = document.querySelector('#breadcrumb');
+    if (bc) {
+      bc.textContent = ({ overview: 'Overview', board: 'Task board', projects: 'Projects', activity: 'Activity', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
+    }
+    if (!authExpired) {
+      const online = content.dataset.available === 'true';
+      const pending = Boolean(content.dataset.syncState && content.dataset.syncState !== 'current');
+      if (!online) {
+        setConnectionStatus('offline', 'Source unavailable');
+      } else if (!wsConnected && wsHadOpen) {
+        setConnectionStatus('offline', 'Reconnecting');
+      } else if (pending) {
+        setConnectionStatus('waiting', 'Updates waiting');
+      } else {
+        setConnectionStatus('live', 'Live updates');
+      }
+      if (wsConnected && connError) connError.hidden = true;
+    }
+    applyFeedback();
+
     const dialog = workspace.querySelector('.detail-panel');
-    if (dialog && focusedDialog !== dialog) {
-      returnFocus = document.activeElement;
-      dialog.focus({preventScroll:true});
-    } else if (!dialog && focusedDialog && returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+    if (!modalOpen) {
+      if (dialog && focusedDialog !== dialog) {
+        returnFocus = document.activeElement;
+        dialog.focus({ preventScroll: true });
+      } else if (!dialog && focusedDialog && returnFocus?.isConnected) {
+        returnFocus.focus({ preventScroll: true });
+      }
+    }
     focusedDialog = dialog;
-    document.body.classList.toggle('dialog-open', Boolean(dialog));
+    document.body.classList.toggle('dialog-open', Boolean(dialog || modalOpen));
   }
-  async function refresh(el) {
-    if (document.hidden) return;
+
+  async function refresh(el, opts = {}) {
+    const target = el || workspace;
+    const force = Boolean(opts.force);
+    const fromWS = Boolean(opts.fromWS);
+    if (authExpired) return;
+    if (document.hidden && !force) return;
+    if ((isDragging || modalDirty) && !force) {
+      pendingRefresh = true;
+      return;
+    }
+    if (fromWS && wsRefreshInFlight) {
+      pendingRefresh = true;
+      return;
+    }
+    const seq = ++requestSeq;
+    if (fromWS) wsRefreshInFlight = true;
     try {
-      await talkDOM.deliver(el, 'get:apply:', ['/api/view/' + location.search, 'morph']);
+      const response = await fetch('/api/view/' + location.search, {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'TalkDOM' },
+      });
+      if (response.status === 401) {
+        handleAuthExpired();
+        return;
+      }
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      const html = await response.text();
+      if (authExpired || seq <= appliedSeq) return;
+      if ((isDragging || modalDirty) && !force) {
+        pendingRefresh = true;
+        return;
+      }
+      if (!html.includes('workspace-content')) {
+        handleAuthExpired();
+        return;
+      }
+      appliedSeq = seq;
+      await talkDOM.deliver(target, 'apply:', [html, 'morph']);
+      if (connError && !authExpired) connError.hidden = true;
       sync();
     } catch (e) {
-      if (e.name !== 'AbortError') {
-        connection.classList.add('offline');
-        connection.lastChild.textContent = ' Reconnecting';
-        error.hidden = false;
+      if (e.name !== 'AbortError' && !authExpired) {
+        setConnectionStatus('offline', 'Reconnecting');
+        if (connError) connError.hidden = false;
       }
       throw e;
+    } finally {
+      if (fromWS) wsRefreshInFlight = false;
+      if (pendingRefresh && !authExpired && !isDragging && !modalDirty && !wsRefreshInFlight) {
+        pendingRefresh = false;
+        refresh(workspace, { fromWS: true }).catch(() => {});
+      }
     }
   }
+
+  function flushPendingRefresh() {
+    if (pendingRefresh && !authExpired && !isDragging && !modalDirty) {
+      pendingRefresh = false;
+      refresh(workspace, { fromWS: true }).catch(() => {});
+    }
+  }
+
+  // Configure TalkDOM safely before attaching WebSocket receivers.
   talkDOM.config.strictApply = true;
-  talkDOM.methods['refresh:'] = refresh;
+  talkDOM.config.allowServerTriggers = false;
+  talkDOM.methods['refresh:'] = el => refresh(el, { force: true });
   talkDOM.methods['open:'] = (el, path) => {
     const url = new URL(path, location.origin);
-    if (url.origin !== location.origin || url.pathname !== '/') return Promise.reject(new Error('Invalid navigation'));
-    clearTimeout(timer);
+    if (url.origin !== location.origin || url.pathname !== '/') {
+      return Promise.reject(new Error('Invalid navigation'));
+    }
+    clearTimeout(filterTimer);
     if (url.href !== location.href) history.pushState({}, '', url);
-    return refresh(el);
+    return refresh(el, { force: true });
   };
+
+  // Attach live WebSocket updates via TalkDOM's websocket extension.
+  if (wsSignal) {
+    wsSignal.addEventListener('talkdom:ws:open', () => {
+      if (authExpired) {
+        handleAuthExpired();
+        return;
+      }
+      const reconnecting = wsHadOpen;
+      wsConnected = true;
+      wsHadOpen = true;
+      if (connectWatchdog) {
+        clearTimeout(connectWatchdog);
+        connectWatchdog = null;
+      }
+      stopFallbackPolling();
+      if (connError) connError.hidden = true;
+      sync();
+      if (reconnecting) {
+        refresh(workspace, { fromWS: true }).catch(() => {});
+      }
+    });
+
+    wsSignal.addEventListener('talkdom:ws:close', event => {
+      wsConnected = false;
+      const code = event.detail && event.detail.code;
+      if (code === 4401 || code === 4403) {
+        handleAuthExpired();
+        return;
+      }
+      if (!authExpired) {
+        setConnectionStatus('offline', 'Reconnecting');
+        if (connError) connError.hidden = false;
+        startFallbackPolling();
+      }
+    });
+
+    wsSignal.addEventListener('talkdom:done', () => {
+      if (authExpired) return;
+      refresh(workspace, { fromWS: true }).catch(() => {});
+    });
+
+    // Fallback watchdog if initial WS upgrade cannot complete.
+    connectWatchdog = setTimeout(() => {
+      if (!wsConnected && !authExpired) {
+        startFallbackPolling();
+      }
+    }, 3000);
+
+    wsSignal.setAttribute('receiver', 'ws-signal ws: ' + wsURL);
+  }
+
+  // Filters & navigation
   function applyFilters(form) {
     const query = new URLSearchParams(new FormData(form));
-    for (const [key,value] of Array.from(query)) if (!value) query.delete(key);
-    history.replaceState({}, '', '/?' + query);
-    refresh(workspace).catch(() => {});
+    for (const [key, value] of Array.from(query)) if (!value) query.delete(key);
+    const qs = query.toString();
+    history.replaceState({}, '', qs ? '/?' + qs : '/');
+    refresh(workspace, { force: true }).catch(() => {});
   }
+
   document.addEventListener('submit', event => {
     if (event.target.id !== 'filters') return;
-    event.preventDefault();clearTimeout(timer);applyFilters(event.target);
+    event.preventDefault();
+    clearTimeout(filterTimer);
+    applyFilters(event.target);
   });
   document.addEventListener('input', event => {
     if (event.target.closest('#filters') && event.target.name === 'q') {
-      clearTimeout(timer);timer=setTimeout(() => applyFilters(event.target.form),250);
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(() => applyFilters(event.target.form), 250);
     }
   });
   document.addEventListener('change', event => {
     if (event.target.closest('#filters') && event.target.tagName === 'SELECT') {
-      clearTimeout(timer);applyFilters(event.target.form);
+      clearTimeout(filterTimer);
+      applyFilters(event.target.form);
     }
   });
-  window.addEventListener('popstate', () => refresh(workspace).catch(() => {}));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(workspace).catch(() => {}); });
+  window.addEventListener('popstate', () => refresh(workspace, { force: true }).catch(() => {}));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !authExpired) refresh(workspace, { fromWS: true }).catch(() => {});
+  });
+  window.addEventListener('beforeunload', event => {
+    if (modalOpen && modalDirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+  // Helper to construct DOM nodes safely without innerHTML.
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'className') node.className = v;
+        else if (k === 'text') node.textContent = v;
+        else if (k === 'value') node.value = v;
+        else if (k === 'checked') node.checked = Boolean(v);
+        else if (k === 'selected') node.selected = Boolean(v);
+        else if (k === 'disabled') node.disabled = Boolean(v);
+        else if (k === 'required') node.required = Boolean(v);
+        else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+        else node.setAttribute(k, String(v));
+      }
+    }
+    if (children) {
+      for (const child of Array.isArray(children) ? children : [children]) {
+        if (child === null || child === undefined || child === false) continue;
+        node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      }
+    }
+    return node;
+  }
+
+  function closeTaskModal() {
+    if (!modalHost) return;
+    modalHost.replaceChildren();
+    modalOpen = false;
+    modalDirty = false;
+    document.body.classList.toggle('dialog-open', Boolean(workspace.querySelector('.detail-panel')));
+    if (modalReturnFocus && modalReturnFocus.isConnected) {
+      modalReturnFocus.focus({ preventScroll: true });
+    }
+    modalReturnFocus = null;
+    flushPendingRefresh();
+  }
+
+  async function postForm(url, params) {
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'X-CSRF-Token': csrfToken(),
+      },
+      body: params.toString(),
+    });
+    let payload = null;
+    if ((response.headers.get('content-type') || '').includes('application/json')) {
+      try { payload = await response.json(); } catch {}
+    }
+    if (response.status === 401) {
+      handleAuthExpired();
+    }
+    return { response, payload };
+  }
+
+  function buildProjectField(projects, currentValue, isAdmin, inputId) {
+    const allowFree = isAdmin || projects.includes('*');
+    const cleanList = projects.filter(p => p && p !== '*');
+    if (allowFree) {
+      const listId = inputId + '-list';
+      const datalist = el('datalist', { id: listId }, cleanList.map(p => el('option', { value: p })));
+      const input = el('input', {
+        id: inputId, name: 'system', type: 'text', required: true,
+        value: currentValue || cleanList[0] || '', placeholder: 'project-slug',
+        list: listId, autocomplete: 'off',
+      });
+      return el('div', { className: 'field-control' }, [input, datalist]);
+    }
+    const opts = cleanList.slice();
+    if (currentValue && !opts.includes(currentValue)) opts.unshift(currentValue);
+    const select = el('select', { id: inputId, name: 'system', required: true },
+      opts.map(p => el('option', { value: p, text: p, selected: p === (currentValue || opts[0]) }))
+    );
+    return select;
+  }
+
+  function openCreateModal() {
+    if (!modalHost) return;
+    const content = workspace.querySelector('.workspace-content');
+    const isAdmin = content && content.dataset.isAdmin === 'true';
+    const projects = (content?.dataset.editableProjects || '').split(',').filter(Boolean);
+    const urlProject = new URLSearchParams(location.search).get('project') || '';
+    const defaultProject = (urlProject && (isAdmin || projects.includes('*') || projects.includes(urlProject)))
+      ? urlProject : (projects.find(p => p !== '*') || '');
+
+    modalReturnFocus = document.activeElement;
+    modalOpen = true;
+    modalDirty = false;
+    document.body.classList.add('dialog-open');
+
+    const statusBox = el('div', { className: 'save-status', role: 'status', 'aria-live': 'polite' });
+    const titleInput = el('input', { id: 'create-task-title', name: 'title', type: 'text', required: true, placeholder: 'Short imperative title' });
+    const areaSelect = el('select', { id: 'create-task-area', name: 'area' },
+      AREAS.map(a => el('option', { value: a, text: a, selected: a === 'code' }))
+    );
+    const projectField = buildProjectField(projects, defaultProject, isAdmin, 'create-task-system');
+
+    const sectionFields = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks'].map(name => {
+      const id = 'create-sec-' + name.toLowerCase().replace(/\s+/g, '-');
+      return el('label', { className: 'task-section-field', for: id }, [
+        el('span', { text: name }),
+        el('textarea', { id, name: 'section_' + name, rows: 3, placeholder: name + '…' }),
+      ]);
+    });
+
+    const submitBtn = el('button', { type: 'submit', className: 'primary-button', text: 'Create task' });
+    const cancelBtn = el('button', { type: 'button', className: 'secondary-button', text: 'Cancel', onClick: closeTaskModal });
+
+    const form = el('form', { className: 'task-modal-form', id: 'create-task-form' }, [
+      el('div', { className: 'task-form-grid' }, [
+        el('label', { className: 'task-field-full', for: 'create-task-title' }, [el('span', { text: 'Title' }), titleInput]),
+        el('label', { for: 'create-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
+        el('label', { for: 'create-task-area' }, [el('span', { text: 'Area' }), areaSelect]),
+      ]),
+      ...sectionFields,
+      statusBox,
+      el('div', { className: 'task-modal-actions' }, [cancelBtn, submitBtn]),
+    ]);
+
+    form.addEventListener('input', () => { modalDirty = true; });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submitBtn.disabled = true;
+      statusBox.classList.remove('has-error');
+      statusBox.textContent = 'Creating task…';
+      try {
+        const params = new URLSearchParams(new FormData(form));
+        const { response, payload } = await postForm('/api/tasks/', params);
+        if (!response.ok) {
+          statusBox.classList.add('has-error');
+          statusBox.textContent = payload?.error || (response.status === 401
+            ? 'Session expired. Sign in again in another tab; your draft is kept.'
+            : 'Could not create task.');
+          submitBtn.disabled = false;
+          return;
+        }
+        closeTaskModal();
+        showFeedback('Created task ' + payload.id + ' in inbox.', false);
+        refresh(workspace, { force: true }).catch(() => {});
+      } catch {
+        statusBox.classList.add('has-error');
+        statusBox.textContent = 'Cannot reach the server. Your draft is kept.';
+        submitBtn.disabled = false;
+      }
+    });
+
+    const dialog = el('section', {
+      className: 'task-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'task-modal-title', tabindex: '-1',
+    }, [
+      el('header', { className: 'task-modal-header' }, [
+        el('div', {}, [
+          el('p', { className: 'eyebrow', text: 'NEW TASK · INBOX' }),
+          el('h2', { id: 'task-modal-title', text: 'Create a task' }),
+        ]),
+        el('button', { type: 'button', className: 'close-button', 'aria-label': 'Close create task dialog', text: '×', onClick: closeTaskModal }),
+      ]),
+      form,
+    ]);
+
+    const overlay = el('div', { className: 'task-modal-overlay' }, [
+      el('div', { className: 'task-modal-backdrop', onClick: () => { if (!modalDirty) closeTaskModal(); } }),
+      dialog,
+    ]);
+
+    modalHost.replaceChildren(overlay);
+    titleInput.focus({ preventScroll: true });
+  }
+
+  async function openEditModal(taskID, options = {}) {
+    if (!modalHost || !taskID) return;
+    modalReturnFocus = document.activeElement;
+    modalOpen = true;
+    modalDirty = false;
+    document.body.classList.add('dialog-open');
+
+    const loadingDialog = el('section', { className: 'task-modal', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }, [
+      el('p', { className: 'intro', text: 'Loading task…' }),
+    ]);
+    modalHost.replaceChildren(el('div', { className: 'task-modal-overlay' }, [
+      el('div', { className: 'task-modal-backdrop', onClick: closeTaskModal }),
+      loadingDialog,
+    ]));
+
+    let data;
+    try {
+      const resp = await fetch('/api/tasks/?id=' + encodeURIComponent(taskID), { credentials: 'same-origin' });
+      if (resp.status === 401) {
+        closeTaskModal();
+        handleAuthExpired();
+        return;
+      }
+      data = await resp.json();
+      if (!resp.ok) {
+        closeTaskModal();
+        showFeedback(data?.error || 'Could not load task for editing.', true);
+        return;
+      }
+    } catch {
+      closeTaskModal();
+      showFeedback('Could not reach the server to load this task.', true);
+      return;
+    }
+
+    const task = data.task;
+    const raw = data.rawSections || {};
+    const targetState = options.targetState || data.state;
+    const stateOptions = [data.state, ...(data.allowedTransitions || [])];
+    const projects = data.editableProjects || [task.System];
+
+    const statusBox = el('div', {
+      className: 'save-status' + (options.notice ? ' has-error' : ''),
+      role: 'status', 'aria-live': 'polite',
+      text: options.notice || '',
+    });
+
+    const titleInput = el('input', { id: 'edit-task-title', name: 'title', type: 'text', required: true, value: task.Title });
+    const areaSelect = el('select', { id: 'edit-task-area', name: 'area' },
+      AREAS.map(a => el('option', { value: a, text: a, selected: a === task.Area }))
+    );
+    const projectField = buildProjectField(projects, task.System, Boolean(data.isAdmin), 'edit-task-system');
+    const stateSelect = el('select', { id: 'edit-task-state', name: 'target_state', disabled: !data.canMove },
+      stateOptions.map(st => el('option', { value: st, text: st, selected: st === targetState }))
+    );
+    const ownerDefault = (targetState === 'active' && !task.Owner) ? (data.actor || '') : (task.Owner || '');
+    const ownerInput = el('input', {
+      id: 'edit-task-owner', name: 'owner', type: 'text', value: ownerDefault,
+      placeholder: 'Unassigned',
+      disabled: !data.canTransferOwner,
+    });
+
+    stateSelect.addEventListener('change', () => {
+      modalDirty = true;
+      if (stateSelect.value === 'active' && !ownerInput.value.trim()) {
+        ownerInput.value = data.actor || '';
+      }
+    });
+
+    const sectionFields = SECTIONS.map(name => {
+      const id = 'edit-sec-' + name.toLowerCase().replace(/\s+/g, '-');
+      const textarea = el('textarea', { id, name: 'section_' + name, rows: 3 });
+      textarea.value = raw[name] || '';
+      return el('label', { className: 'task-section-field', for: id }, [
+        el('span', { text: name }),
+        textarea,
+      ]);
+    });
+
+    const submitBtn = el('button', { type: 'submit', className: 'primary-button', text: 'Save task' });
+    const reloadBtn = el('button', {
+      type: 'button', className: 'secondary-button', text: 'Reload latest', hidden: true,
+      onClick: () => openEditModal(taskID),
+    });
+    const cancelBtn = el('button', { type: 'button', className: 'secondary-button', text: 'Cancel', onClick: closeTaskModal });
+
+    const form = el('form', { className: 'task-modal-form', id: 'edit-task-form' }, [
+      el('input', { type: 'hidden', name: 'id', value: task.ID }),
+      el('input', { type: 'hidden', name: 'expected_state', value: data.state }),
+      el('input', { type: 'hidden', name: 'expected_revision', value: data.revision }),
+      el('div', { className: 'task-form-grid' }, [
+        el('label', { className: 'task-field-full', for: 'edit-task-title' }, [el('span', { text: 'Title' }), titleInput]),
+        el('label', { for: 'edit-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
+        el('label', { for: 'edit-task-area' }, [el('span', { text: 'Area' }), areaSelect]),
+        el('label', { for: 'edit-task-state' }, [el('span', { text: 'State' }), stateSelect]),
+        el('label', { for: 'edit-task-owner' }, [el('span', { text: 'Owner' }), ownerInput]),
+      ]),
+      ...sectionFields,
+      statusBox,
+      el('div', { className: 'task-modal-actions' }, [reloadBtn, cancelBtn, submitBtn]),
+    ]);
+
+    if (options.targetState && options.targetState !== data.state) {
+      modalDirty = true;
+    }
+    form.addEventListener('input', () => { modalDirty = true; });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submitBtn.disabled = true;
+      reloadBtn.hidden = true;
+      statusBox.classList.remove('has-error');
+      statusBox.textContent = 'Saving changes…';
+      try {
+        const params = new URLSearchParams(new FormData(form));
+        if (stateSelect.disabled) {
+          params.set('target_state', data.state);
+        }
+        if (ownerInput.disabled) {
+          params.delete('owner');
+        }
+        const { response, payload } = await postForm('/api/tasks/edit/', params);
+        if (!response.ok) {
+          statusBox.classList.add('has-error');
+          statusBox.textContent = payload?.error || (response.status === 401
+            ? 'Session expired. Sign in again in another tab; your draft is kept.'
+            : 'Save failed. Your draft is kept.');
+          if (response.status === 409) reloadBtn.hidden = false;
+          submitBtn.disabled = false;
+          return;
+        }
+        closeTaskModal();
+        showFeedback('Saved task ' + payload.id + '.', false);
+        refresh(workspace, { force: true }).catch(() => {});
+      } catch {
+        statusBox.classList.add('has-error');
+        statusBox.textContent = 'Cannot reach the server. Your draft is kept.';
+        submitBtn.disabled = false;
+      }
+    });
+
+    const dialog = el('section', {
+      className: 'task-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'task-modal-title', tabindex: '-1',
+    }, [
+      el('header', { className: 'task-modal-header' }, [
+        el('div', {}, [
+          el('p', { className: 'eyebrow', text: 'EDIT TASK · ' + task.ID }),
+          el('h2', { id: 'task-modal-title', text: task.Title }),
+        ]),
+        el('button', { type: 'button', className: 'close-button', 'aria-label': 'Close edit task dialog', text: '×', onClick: closeTaskModal }),
+      ]),
+      form,
+    ]);
+
+    const overlay = el('div', { className: 'task-modal-overlay' }, [
+      el('div', { className: 'task-modal-backdrop', onClick: () => { if (!modalDirty) closeTaskModal(); } }),
+      dialog,
+    ]);
+
+    modalHost.replaceChildren(overlay);
+    titleInput.focus({ preventScroll: true });
+  }
+
+  async function performMove(task, targetState) {
+    if (!task || !task.id || !targetState || task.state === targetState) return;
+    const params = new URLSearchParams({
+      id: task.id,
+      expected_state: task.state,
+      expected_revision: task.revision,
+      target_state: targetState,
+    });
+    showFeedback('Moving ' + task.id + ' to ' + targetState + '…', false);
+    try {
+      const { response, payload } = await postForm('/api/tasks/move/', params);
+      if (response.status === 422) {
+        showFeedback(payload?.error || 'Complete required fields before moving this task.', true);
+        openEditModal(task.id, { targetState, notice: payload?.error || 'Complete required fields to move to ' + targetState + '.' });
+        return;
+      }
+      if (!response.ok) {
+        showFeedback(payload?.error || 'Could not move task.', true);
+        if (response.status === 409) refresh(workspace, { force: true }).catch(() => {});
+        return;
+      }
+      showFeedback('Moved ' + task.id + ' to ' + targetState + '.', false);
+      refresh(workspace, { force: true }).catch(() => {});
+    } catch {
+      showFeedback('Cannot reach the server to move this task.', true);
+    }
+  }
+
+  async function performPublish(button) {
+    if (button) button.disabled = true;
+    showFeedback('Publishing local task changes…', false);
+    try {
+      const { response, payload } = await postForm('/api/publish/', new URLSearchParams());
+      if (!response.ok) {
+        if (button) button.disabled = false;
+        showFeedback(payload?.error || 'Publish failed.', true);
+        return;
+      }
+      const shortSha = (payload?.commit || '').slice(0, 7);
+      showFeedback('Published task changes' + (shortSha ? ' (' + shortSha + ')' : '') + '.', false);
+      refresh(workspace, { force: true }).catch(() => {});
+    } catch {
+      if (button) button.disabled = false;
+      showFeedback('Cannot reach the server to publish changes.', true);
+    }
+  }
+
+  // Drag-and-drop card moves on the task board.
+  function clearDragState(flush) {
+    isDragging = false;
+    dragTask = null;
+    workspace.querySelectorAll('.task-card.dragging').forEach(el => el.classList.remove('dragging'));
+    workspace.querySelectorAll('.column.drop-valid, .column.drop-over').forEach(el => {
+      el.classList.remove('drop-valid', 'drop-over');
+    });
+    if (flush) flushPendingRefresh();
+  }
+
+  workspace.addEventListener('dragstart', event => {
+    const card = event.target.closest('.task-card[draggable="true"]');
+    if (!card || !card.closest('.board')) return;
+    isDragging = true;
+    dragTask = {
+      id: card.dataset.taskId || '',
+      state: card.dataset.taskState || '',
+      revision: card.dataset.taskRevision || '',
+      system: card.dataset.taskSystem || '',
+      owner: card.dataset.taskOwner || '',
+    };
+    card.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', dragTask.id);
+    }
+    const valid = TRANSITIONS[dragTask.state] || [];
+    workspace.querySelectorAll('.column[data-column-state]').forEach(col => {
+      if (valid.includes(col.dataset.columnState)) {
+        col.classList.add('drop-valid');
+      }
+    });
+  });
+
+  workspace.addEventListener('dragover', event => {
+    if (!dragTask) return;
+    const col = event.target.closest('.column[data-column-state]');
+    if (!col) return;
+    const valid = TRANSITIONS[dragTask.state] || [];
+    if (!valid.includes(col.dataset.columnState)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    col.classList.add('drop-over');
+  });
+
+  workspace.addEventListener('dragleave', event => {
+    const col = event.target.closest('.column[data-column-state]');
+    if (!col) return;
+    if (!col.contains(event.relatedTarget)) {
+      col.classList.remove('drop-over');
+    }
+  });
+
+  workspace.addEventListener('drop', event => {
+    if (!dragTask) return;
+    const col = event.target.closest('.column[data-column-state]');
+    if (!col) return;
+    const valid = TRANSITIONS[dragTask.state] || [];
+    const targetState = col.dataset.columnState;
+    if (!valid.includes(targetState)) return;
+    event.preventDefault();
+    const task = dragTask;
+    clearDragState(false);
+    performMove(task, targetState);
+  });
+
+  workspace.addEventListener('dragend', () => {
+    if (isDragging) clearDragState(true);
+  });
+
+  // Delegated clicks for Create, Edit, Quick Move, Publish.
+  document.addEventListener('click', event => {
+    const createBtn = event.target.closest('[data-open-create]');
+    if (createBtn) {
+      event.preventDefault();
+      openCreateModal();
+      return;
+    }
+    const editBtn = event.target.closest('[data-open-edit]');
+    if (editBtn) {
+      event.preventDefault();
+      openEditModal(editBtn.dataset.openEdit);
+      return;
+    }
+    const moveBtn = event.target.closest('[data-quick-move]');
+    if (moveBtn) {
+      event.preventDefault();
+      performMove({
+        id: moveBtn.dataset.taskId || '',
+        state: moveBtn.dataset.taskState || '',
+        revision: moveBtn.dataset.taskRevision || '',
+      }, moveBtn.dataset.quickMove);
+      return;
+    }
+    const pubBtn = event.target.closest('[data-publish-tasks]');
+    if (pubBtn) {
+      event.preventDefault();
+      performPublish(pubBtn);
+    }
+  });
+
+  // Keyboard navigation & focus trapping for task modal and detail dialog.
   document.addEventListener('keydown', event => {
-    const dialog=workspace.querySelector('.detail-panel');
+    const activeModal = modalOpen && modalHost ? modalHost.querySelector('.task-modal') : null;
+    if (activeModal) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeTaskModal();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const elements = Array.from(activeModal.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]'));
+        const first = elements[0], last = elements.at(-1);
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === activeModal)) {
+          event.preventDefault(); last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first?.focus();
+        }
+      }
+      return;
+    }
+    const dialog = workspace.querySelector('.detail-panel');
     if (!dialog) return;
-    if (event.key === 'Escape') { event.preventDefault();dialog.querySelector('.close-button').click(); }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dialog.querySelector('.close-button')?.click();
+    }
     if (event.key === 'Tab') {
-      const elements=Array.from(dialog.querySelectorAll('a[href],button,input,select,textarea,[tabindex="0"]'));
-      const first=elements[0],last=elements.at(-1);
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { event.preventDefault();last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault();first?.focus(); }
+      const elements = Array.from(dialog.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]'));
+      const first = elements[0], last = elements.at(-1);
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        event.preventDefault(); last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first?.focus();
+      }
     }
   });
+
   sync();
 })();
