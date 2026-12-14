@@ -31,9 +31,14 @@ systemctl --user daemon-reload
 systemctl --user enable --now projengine.service
 ```
 
-The unit keeps Git metadata and record directories read-only in the web
-process. Guidance, private backups, and writer locks remain writable. Long-term
-operation after logout requires user lingering, subject to the host's policy.
+The unit keeps Git metadata, agent records, and by default `tasks/` read-only
+in the web process. Private auth/team storage (`~/.local/state/projengine/auth.db`
+and its SQLite WAL files), backups, writer locks, and human guidance files remain
+writable. To enable browser task creation, edits, and card moves, remove
+`-%h/projects/workspace/tasks` from `ReadOnlyPaths`. When `tasks/` is mounted
+read-only, ProjEngine automatically detects it and disables task write UI and
+APIs. Long-term operation after logout requires user lingering, subject to the
+host's policy.
 
 ## Enable push-driven workspace syncing
 
@@ -108,10 +113,15 @@ cleans, stashes, creates commits, pushes, or executes Git hooks.
 - Diverged history: reconcile it through the normal review process.
 
 With `-published-repo`, the board stays current throughout these conditions.
-The editor and its Agent records collection remain on the working copy and can
-lag behind; writer locks still prevent saves during active work. Uncommitted
-local task changes are not shown on the published board: commit and push them.
-The snapshot API exposes the published commit and separate `checkoutSyncState`.
+The editor, local task writes, and Agent records collection remain on the
+working copy and can lag behind; writer locks still prevent saves during active
+work. Uncommitted local task changes show a pending-publication banner until
+explicitly published (using the board's **Publish changes** action when Git
+write access to the local checkout and bare repo is granted, or via normal
+manual `git commit && git push`). Browser publication stages and commits only
+`tasks/`, preserves unrelated local drafts, and rolls back its unpushed commit
+if the remote branch advanced. The snapshot API exposes the published commit
+and separate `checkoutSyncState`.
 
 Without that flag, the board follows local files and displays why incoming
 updates are waiting. A stale or missing status file produces a warning in this
@@ -160,8 +170,10 @@ accepts only HTTPS with an allowed hostname, optional port, and no path, query,
 credentials, or fragment. The proxy must preserve Host and forward requests to
 the private listener. No forwarded scheme or client header is trusted.
 
-The dashboard remains readable on allowed direct addresses. Admin reads there
-redirect to the configured HTTPS address; admin writes must originate from that
-address. Session and CSRF cookies use Secure. Verify login, preview, no-change
-save, and logout through the proxy, not just the home page. Keep the proxy
-restricted to the intended network/users because the dashboard has no login.
+All non-`/healthz/` reads on other allowed hosts redirect to the configured
+HTTPS origin, and all writes and WebSocket upgrades (`wss://`) must originate
+from that exact HTTPS origin. Session and CSRF cookies use `Secure` and
+`HttpOnly`. Verify sign-in, live WebSocket updates, task/guidance saves, and
+sign-out through the proxy, not just the home page. Ensure the reverse proxy
+forwards `Upgrade` / `Connection` headers for `/api/ws/` and remains restricted
+to the intended private network.

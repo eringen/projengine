@@ -19,19 +19,31 @@ You need **Go 1.26+** and **Git**. Run from the repository root:
 ```sh
 git clone https://github.com/eringen/projengine.git
 cd projengine
-go run ./cmd/projengine
+python3 scripts/init-admin.py
+go run ./cmd/projengine \
+  -admin-password-file "$HOME/.config/projengine/admin-password" \
+  -session-secret-file "$HOME/.config/projengine/session-secret"
 ```
 
-Open **[localhost:8092](http://localhost:8092)**. The default workspace contains
-six fictional tasks so you can explore every stage immediately. The app binds
-to loopback, and the Markdown editor starts disabled.
+Read your bootstrap admin password with `cat ~/.config/projengine/admin-password`,
+then open **[localhost:8092](http://localhost:8092)** and sign in as `admin`.
+The default workspace contains six fictional tasks so you can explore every
+stage immediately. The app binds to loopback, stores accounts and teams in a
+private SQLite database outside Git (`~/.local/state/projengine/auth.db`), and
+requires sign-in for all workspace views.
 
 To build an executable instead:
 
 ```sh
 make build
-./bin/projengine
+./bin/projengine \
+  -admin-password-file "$HOME/.config/projengine/admin-password" \
+  -session-secret-file "$HOME/.config/projengine/session-secret"
 ```
+
+After the first admin is provisioned in `-auth-db`, subsequent restarts can
+omit `-admin-password-file` if desired (new accounts and teams are managed from
+**Teams & users**). Pass `-admin-user` to customize the bootstrap username.
 
 HTML, CSS, JavaScript, and icons are embedded. Node.js is only needed for browser
 tests. Python 3.9+ is only needed for the optional workspace/setup helpers and
@@ -39,10 +51,21 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
 
 ## What you get
 
-- **A live task board:** inbox → ready → active → done, with search and filters
-  for project, owner, and status.
-- **Project and activity views:** progress by project, recent task commits, and
-  readable handoffs.
+- **Authenticated access & team permissions:** sign-in is required even to view
+  the board. Administrators manage local accounts, create teams, assign
+  per-project `view`, `edit`, and `move` grants (unioned across multiple teams),
+  and grant or revoke human-guidance editing per user with immediate effect.
+- **Live, editable task board:** inbox → ready → active → done, with search and
+  filters, in-browser task creation (auto-generating unique collision-resistant
+  `tsk-...` IDs), structured Markdown editing, and drag-and-drop plus
+  keyboard/mobile card moves validated against the same workflow rules as the
+  CLI helper.
+- **Instant WebSocket updates:** TalkDOM WebSockets and keyed DOM morphs update
+  the writer immediately after a confirmed save and notify authorized viewers
+  without idle browser polling, while keeping open dialogs, filters, drags, and
+  unsaved drafts intact (with automatic fallback polling during outages).
+- **Project and activity views:** progress by project, recent task commits
+  (hidden from restricted-visibility viewers), and readable handoffs.
 - **An interactive workflow diagram:** live counts, stage links, and the
   Markdown guides behind the process.
 - **Human guidance editing:** preferences, rules, and workflows with previews,
@@ -50,14 +73,15 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
 - **Read-only records:** tasks, handoffs, history, and system notes stay separate
   from editable instructions.
 - **Selectable colour themes:** switch between `Default` (dark/gold), `Nord`,
-  `Solarized Light`, and `Adwaita` from the top bar on dashboard and admin
-  pages. The chosen theme is stored per browser in `localStorage`
+  `Solarized Light`, and `Adwaita` from the top bar on login, dashboard, and
+  admin pages. The chosen theme is stored per browser in `localStorage`
   (`projengine-theme`) and applied before first paint; when browser storage is
   disabled or unavailable, switching still works for the current page load and
   falls back to `Default` on reload.
-- **Optional published views:** read tasks directly from your local Git server,
-  even while agents hold the workspace lock. A separate guarded sync service
-  keeps the working checkout up to date when it is safe.
+- **Optional published views & explicit publication:** read tasks directly from
+  your local Git server even while agents hold the workspace lock. Local task
+  edits show a pending-publication banner and can be published explicitly
+  (committing and pushing only `tasks/` while preserving unrelated drafts).
 
 ## How it works
 
@@ -81,15 +105,24 @@ claimed it. Git task history refreshes every ten seconds. With
 loads tasks and history from the same immutable commit, and caches unchanged
 commits. The board then shows pushed changes, excluding uncommitted drafts.
 
-**The browser follows the files.** TalkDOM requests a server-rendered fragment
-every second and uses keyed DOM morphing to preserve the page and focused
-filters. Local edits normally appear within one or two seconds. The previous
+**The browser follows changes live.** An authenticated same-origin TalkDOM
+WebSocket connection delivers scoped change notices whenever visible tasks or
+permissions change, triggering a filtered `/api/view/` fetch and keyed DOM
+morph that preserves open details, focused filters, drags, and unsaved drafts.
+Browser polling is suspended while the socket is open and resumes automatically
+as a fallback during outages. Local edits made in the browser refresh
+immediately on confirmation without waiting for a scan timer. The previous
 readable snapshot remains visible during a source outage, with a warning.
 
 **Markdown remains portable.** You can edit tasks in any text editor, use the
-included Python helper, or let an authorized agent maintain them. PubEngine
-provides the web server, Markdown rendering, admin sessions, and CSRF handling.
-Its internal SQLite store is in-memory; project data stays in files and Git.
+included Python helper (which also auto-generates unique `tsk-...` IDs when an
+ID is omitted), or let an authorized agent maintain them. Browser edits patch
+only changed frontmatter fields and sections while preserving comments, extra
+headings, and deliberate spacing. PubEngine provides the web server, Markdown
+rendering, and CSRF handling; ProjEngine stores user accounts, Argon2id
+password hashes, sessions, teams, and project grants in a private mode-`0600`
+SQLite database outside the Git workspace. Task deletion stays out of scope,
+matching the non-destructive workflow.
 
 ProjEngine does not run agents, deploy projects, infer whether an agent process
 is healthy, or certify that a completed task's evidence is true. It makes the
@@ -184,6 +217,8 @@ From inside your workspace:
 
 ```sh
 python3 tools/tasks.py status
+python3 tools/tasks.py new --title "Improve search" --area product --system docs-portal
+# Or pass an explicit lowercase slug ID:
 python3 tools/tasks.py new improve-search --title "Improve search" --area product --system docs-portal
 # Fill the task's outcome, approach, and completion checks.
 python3 tools/tasks.py move improve-search ready
@@ -197,35 +232,49 @@ The helper validates structure, ownership, and required completion fields. It
 does not create commits or execute work. Review and commit changes normally.
 Moving a done task back to inbox reopens it.
 
-## Edit instructions in the browser
+## Teams, permissions, and editing instructions
 
-Provision random credentials outside Git, then enable the editor:
+Provision bootstrap credentials outside Git, then start ProjEngine:
 
 ```sh
 python3 scripts/init-admin.py
 go run ./cmd/projengine -workspace ../my-workspace \
+  -auth-db "$HOME/.local/state/projengine/auth.db" \
   -admin-password-file "$HOME/.config/projengine/admin-password" \
   -session-secret-file "$HOME/.config/projengine/session-secret"
 ```
 
-Read your password locally with `cat ~/.config/projengine/admin-password`, then
-open **Instructions**. The initializer preserves existing secrets and never
-prints them. Without both secret-file flags, administration remains disabled.
+Read your bootstrap password locally with `cat ~/.config/projengine/admin-password`,
+sign in as `admin`, and open **Teams & users** to add accounts, create teams,
+assign project grants (`view`, `edit`, `move`, or `*`), and toggle instruction
+editing per user. The initializer preserves existing secrets and never prints
+them. Permissions and revocations apply immediately on the next request and
+close or revalidate live WebSocket sessions. Last-admin protection prevents
+disabling, demoting, or deleting the final active administrator.
 
-The editor exposes nine canonical guidance files: `README.md`, `START_HERE.md`,
+Task creation, edits, and card moves enforce the same transition rules and
+single-active-per-`system` claim rule as `tools/tasks.py`, verify authorization
+against stored and target projects inside writer/queue locks, compare both
+expected column and SHA-256 revision (preventing same-day move conflicts), keep
+private backups, and leave one file after every move. Only the current owner or
+an admin can transfer or exit an `active` claim. If `tasks/` is mounted
+read-only, task write controls and APIs are disabled automatically.
+
+The guidance editor exposes nine canonical files: `README.md`, `START_HERE.md`,
 `AGENTS.md`, `preferences.md`, the three workflow guides, `runbooks/git-sync.md`,
-and `templates/task.md`. Everything else is a read-only record. Unknown files
-default to read-only; the policy is in
+and `templates/task.md`. Everything else is a read-only record (scoped by each
+viewer's visible projects). Unknown files default to read-only; the policy is in
 [`document_roles.go`](internal/workspace/document_roles.go).
 Existing workspaces can add a root-level guide with
 `-extra-guidance TEAM_RULES.md` (repeatable). Nested record paths are not allowed;
 all normal tracked-file, symlink, revision, and backup checks still apply.
 
-Only existing Git-tracked Markdown files can be opened. Explicit saves check
-workspace/queue locks and the file's SHA256 revision, write a private backup,
-and replace the file atomically. A conflicting save preserves your draft.
-Backups live in `~/.local/state/projengine/backups/` and do not expire
-automatically. Saves remain local edits for normal Git review and sync.
+Only existing Git-tracked Markdown files can be opened in the guidance editor.
+Explicit saves check workspace/queue locks and the file's SHA256 revision, write
+a private backup, and replace the file atomically. A conflicting save preserves
+your draft. Backups live in `~/.local/state/projengine/backups/` and do not
+expire automatically. Guidance saves remain local edits for normal Git review
+and sync.
 
 ## Follow Git pushes
 
@@ -270,9 +319,11 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | `-workspace-name` | `Workspace` | Label shown in the website |
 | `-listen` | `127.0.0.1:8092` | Explicit loopback or private address |
 | `-hosts` | `localhost,127.0.0.1` | Allowed HTTP hostnames; listen IP is also allowed |
-| `-public-origin` | disabled | Explicit HTTPS origin for a private TLS proxy; secure admin cookies |
-| `-admin-password-file` | disabled | Private admin password file |
-| `-session-secret-file` | disabled | Separate private session-signing secret |
+| `-public-origin` | disabled | Explicit HTTPS origin for a private TLS proxy; secure cookies & redirects |
+| `-auth-db` | `~/.local/state/projengine/auth.db` | Private SQLite database for users, teams, and sessions (outside workspace) |
+| `-admin-user` | `admin` | Bootstrap admin username when `-admin-password-file` is supplied |
+| `-admin-password-file` | disabled | Private bootstrap admin password file (mode 600) |
+| `-session-secret-file` | disabled | Separate private session-signing secret (mode 600) |
 | `-backup-dir` | `~/.local/state/projengine/backups` | Backups outside the workspace |
 | `-workspace-lock` | `~/.local/state/projengine/workspace.lock` | Shared writer lock |
 | `-queue-lock` | `<workspace>/.projengine.lock` | Existing queue-helper lock path |
@@ -284,15 +335,16 @@ Use a distinct state directory and lock when running multiple workspaces.
 When adopting an existing workspace, point `-queue-lock` and the sync service's
 `--queue-lock` at its current queue lock so existing writers keep coordinating.
 
-The dashboard and JSON API are readable by permitted network clients; only the
-Markdown administration area requires a login. The base configuration is for
-localhost or a trusted private network. It rejects public/wildcard listen
-addresses and unexpected Host headers. For a trusted private TLS proxy, include
-its hostname in `-hosts` and set `-public-origin https://projects.example.test`.
-Admin links on other allowed hosts redirect to that HTTPS origin, and session
-and CSRF cookies use Secure. Forwarded headers cannot change the trusted origin.
-The proxy must enforce private access; this option does not authenticate the
-dashboard. See [SECURITY.md](SECURITY.md) and the [deployment guide](deploy/README.md).
+All workspace views, APIs, WebSockets, and administration routes require
+sign-in. Only `/login/`, `/public/*`, and minimal `/healthz/` are accessible
+before authentication. The base configuration is for localhost or a trusted
+private network; it rejects public/wildcard listen addresses and unexpected
+Host headers. For a trusted private TLS proxy, include its hostname in `-hosts`
+and set `-public-origin https://projects.example.test`. Non-`/healthz/` reads on
+other allowed hosts redirect to that HTTPS origin, WebSocket upgrades use
+`wss://`, and session and CSRF cookies use `Secure`. Forwarded headers cannot
+change the trusted origin. See [SECURITY.md](SECURITY.md) and the
+[deployment guide](deploy/README.md).
 
 ## Development
 
@@ -316,12 +368,18 @@ workflow, and [CHANGELOG.md](CHANGELOG.md) for the initial feature set.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/` | Overview; `?view=board`, `projects`, `activity`, or `workflow` |
-| `/api/view/` | TalkDOM HTML fragment with the current filters |
-| `/api/snapshot/` | Task data, commits, warnings, and source/sync status |
-| `/healthz/` | 200 when the task source is readable; otherwise 503 |
-| `/admin/` | Guidance editor and read-only records after login |
-| `/admin/raw/` | Authenticated Markdown source |
+| `/login/`, `/logout/` | Sign-in form (rate-limited) and session sign-out |
+| `/` | Authenticated overview; `?view=board`, `projects`, `activity`, or `workflow` |
+| `/api/view/` | Authenticated TalkDOM HTML fragment with current filters |
+| `/api/snapshot/` | Authenticated, visibility-filtered task data, commits, and sync status |
+| `/api/ws/` | Authenticated same-origin WebSocket for scoped TalkDOM change notices |
+| `/api/tasks/` | `GET ?id=...` task details/raw sections; `POST` creates a task in inbox |
+| `/api/tasks/edit/` | `POST` structured task edits (and optional state change) with lock/revision checks |
+| `/api/tasks/move/` | `POST` column move (drag-and-drop or keyboard/mobile control) |
+| `/api/publish/` | `POST` explicit publication of local `tasks/` changes in `-published-repo` mode |
+| `/healthz/` | Minimal 200/503 source health status |
+| `/admin/` | Guidance editor, read-only records (`?section=records`), and Teams & users (`?section=team`) |
+| `/admin/raw/` | Authenticated, visibility-scoped Markdown source |
 
 The snapshot API contains task Markdown. Health checks report source
 availability. `source` is `workspace` or `published`; `publishedCommit` identifies

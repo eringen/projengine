@@ -1,6 +1,9 @@
 # Example Linux user service. Adjust paths and the explicit listen address.
 # For a published board, add -published-repo %h/git/workspace.git to ExecStart
-# and add that bare repository to ReadOnlyPaths. See README.md.
+# and add that bare repository to ReadOnlyPaths. See deploy/README.md.
+# By default tasks/ stays read-only so browser task writes are disabled; remove
+# -%h/projects/workspace/tasks from ReadOnlyPaths to enable browser task edits
+# and card moves.
 [Unit]
 Description=ProjEngine Markdown project dashboard
 After=network-online.target
@@ -8,7 +11,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/projengine -workspace %h/projects/workspace -admin-password-file %h/.config/projengine/admin-password -session-secret-file %h/.config/projengine/session-secret -sync-status-file %h/.local/state/projengine/sync-status.json
+ExecStart=%h/.local/bin/projengine -workspace %h/projects/workspace -auth-db %h/.local/state/projengine/auth.db -admin-password-file %h/.config/projengine/admin-password -session-secret-file %h/.config/projengine/session-secret -sync-status-file %h/.local/state/projengine/sync-status.json
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15
@@ -19,7 +22,7 @@ PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadOnlyPaths=%h/projects/workspace/.git -%h/projects/workspace/tasks -%h/projects/workspace/history -%h/projects/workspace/systems -%h/projects/workspace/handoffs -%h/projects/workspace/tools
-ReadWritePaths=%h/projects/workspace %h/.local/state/projengine/backups %h/.local/state/projengine/workspace.lock
+ReadWritePaths=%h/projects/workspace %h/.local/state/projengine
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

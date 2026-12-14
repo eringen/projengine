@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0
+
+- Require sign-in across all workspace views, JSON snapshots, task APIs,
+  WebSockets, and admin routes (keeping `/login/`, `/public/*`, and minimal
+  `/healthz/` public). Redirect all non-`/healthz/` reads to `-public-origin`
+  with `Secure`/`HttpOnly` cookies when configured.
+- Add persistent private SQLite auth and team storage (`-auth-db`, mode `0600`)
+  with Argon2id password hashing, login rate limiting, last-admin protection,
+  multi-team project visibility/edit/move grants, and immediately grantable or
+  revocable per-user instruction editing.
+- Add automatic unique lowercase `tsk-...` task IDs in the web app and starter
+  CLI, structured task creation and lossless surgical Markdown editing,
+  drag-and-drop plus keyboard/mobile card moves, full workflow/claim parity
+  with `tools/tasks.py`, dual locks, expected state + SHA-256 revision conflict
+  protection, and explicit publication (`Publish changes`) for `-published-repo`
+  mode.
+- Switch live board updates to authenticated same-origin TalkDOM WebSockets
+  with keyed morphs, scoped per-project change notices, zero idle browser
+  polling, fallback polling during outages, stale-response rejection, and
+  draft-preserving session expiry handling (`4401`).
+
 ## 0.1.3
 
 - Follow published tasks directly from a local bare Git repository, even while
