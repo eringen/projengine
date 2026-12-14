@@ -260,6 +260,14 @@ private backups, and leave one file after every move. Only the current owner or
 an admin can transfer or exit an `active` claim. If `tasks/` is mounted
 read-only, task write controls and APIs are disabled automatically.
 
+In `-published-repo` mode, **Publish changes** is restricted by project grants:
+administrators may publish any pending `tasks/` changes, while non-admin users
+may publish only when they are authorized for **every** pending task change in
+the checkout (including both source and destination projects on transfers, and
+owner/admin rules on active claims). Instruction-editing access does not grant
+task publication. Pending counts, file paths, banners, and WebSocket publish
+notices are filtered by each viewer's visible projects.
+
 The guidance editor exposes nine canonical files: `README.md`, `START_HERE.md`,
 `AGENTS.md`, `preferences.md`, the three workflow guides, `runbooks/git-sync.md`,
 and `templates/task.md`. Everything else is a read-only record (scoped by each

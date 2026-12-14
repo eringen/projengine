@@ -115,10 +115,13 @@ cleans, stashes, creates commits, pushes, or executes Git hooks.
 With `-published-repo`, the board stays current throughout these conditions.
 The editor, local task writes, and Agent records collection remain on the
 working copy and can lag behind; writer locks still prevent saves during active
-work. Uncommitted local task changes show a pending-publication banner until
-explicitly published (using the board's **Publish changes** action when Git
-write access to the local checkout and bare repo is granted, or via normal
-manual `git commit && git push`). Browser publication stages and commits only
+work. Uncommitted local task changes show a project-scoped pending-publication
+banner until explicitly published (using the board's **Publish changes** action
+when Git write access to the local checkout and bare repo is granted, or via
+normal manual `git commit && git push`). Administrators can publish any pending
+`tasks/` changes; non-admins can publish only when their project grants cover
+every pending task change in the checkout (instruction editing alone does not
+authorize task publication). Browser publication stages and commits only
 `tasks/`, preserves unrelated local drafts, and rolls back its unpushed commit
 if the remote branch advanced. The snapshot API exposes the published commit
 and separate `checkoutSyncState`.

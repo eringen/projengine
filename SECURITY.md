@@ -47,7 +47,13 @@ Keep the proxy restricted to the intended private network.
   or `owner` fields), verify both expected column and SHA-256 revision, write
   private backups outside the repo, and leave a single task file after moves.
   Task deletion is intentionally unsupported.
-- Explicit browser publication (`POST /api/publish/`) stages and commits only
+- Explicit browser publication (`POST /api/publish/`) checks live permissions
+  under both writer locks against the entire pending `tasks/` change set before
+  staging anything: admins may publish any `tasks/` changes, while non-admins
+  require project grants covering every pending task (including both sides of a
+  project transfer). Instruction editing stays independent and never authorizes
+  task publication. Pending counts, file paths, and WebSocket publish notices
+  are filtered to each viewer's visible projects. Publication commits only
   `tasks/`, preserves unrelated local drafts, and rolls back its unpushed commit
   if the bare repository rejected the push.
 - Nine canonical human guidance paths are editable by admins and users granted

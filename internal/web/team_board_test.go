@@ -772,3 +772,305 @@ func TestReadOnlyTasksDirDisablesWrites(t *testing.T) {
 		t.Fatalf("expected 403 on read-only tasks dir, got %d", c)
 	}
 }
+
+func TestPublishPermissionsAndVisibility(t *testing.T) {
+	dir := t.TempDir()
+	for _, st := range workspace.States {
+		if err := os.MkdirAll(filepath.Join(dir, "tasks", st), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".projengine.lock\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Base readme\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "ready", "alpha-one.md"), []byte(sampleTask("alpha-one", "Alpha task", "alpha", "")), 0644)
+	os.WriteFile(filepath.Join(dir, "tasks", "ready", "beta-one.md"), []byte(sampleTask("beta-one", "Beta task", "beta", "")), 0644)
+
+	gitOut := func(repo string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitOut(dir, "init", "-q", "-b", "main")
+	gitOut(dir, "config", "user.name", "Fixture")
+	gitOut(dir, "config", "user.email", "fixture@example.invalid")
+	gitOut(dir, "config", "commit.gpgsign", "false")
+	gitOut(dir, "add", "-A")
+	gitOut(dir, "commit", "-qm", "initial")
+
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	gitOut(dir, "clone", "--bare", "-q", dir, bare)
+
+	dbPath := filepath.Join(t.TempDir(), "auth.db")
+	store, err := auth.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.EnsureBootstrapAdmin(context.Background(), "admin", "admin-password-long-enough-123"); err != nil {
+		t.Fatal(err)
+	}
+	aliceUser, _ := store.CreateUser(context.Background(), "alice", "Alice", "alice-pass-long-1", false, false)
+	bobUser, _ := store.CreateUser(context.Background(), "bob", "Bob", "bob-pass-long-1", false, false)
+	writerUser, _ := store.CreateUser(context.Background(), "writer", "Writer", "writer-pass-long-1", false, true)
+
+	alphaTeam, _ := store.CreateTeam(context.Background(), "Alpha", "")
+	betaTeam, _ := store.CreateTeam(context.Background(), "Beta", "")
+	alphaViewTeam, _ := store.CreateTeam(context.Background(), "Alpha Viewers", "")
+	store.AddTeamMember(context.Background(), alphaTeam.ID, aliceUser.ID)
+	store.SetTeamProjectGrant(context.Background(), alphaTeam.ID, "alpha", true, true, true)
+	store.AddTeamMember(context.Background(), betaTeam.ID, bobUser.ID)
+	store.SetTeamProjectGrant(context.Background(), betaTeam.ID, "beta", true, true, true)
+	store.AddTeamMember(context.Background(), alphaViewTeam.ID, writerUser.ID)
+	store.SetTeamProjectGrant(context.Background(), alphaViewTeam.ID, "alpha", true, false, false)
+
+	pub, err := workspace.NewPublished(context.Background(), bare, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	watcher := workspace.NewWatcher(dir)
+	watcher.Published = pub
+	watcher.Refresh(context.Background())
+
+	docs := &workspace.Documents{
+		Workspace: dir,
+		BackupDir: t.TempDir(),
+		LockFile:  filepath.Join(t.TempDir(), "workspace.lock"),
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	app, err := New(Config{Addr: addr, Hosts: []string{"127.0.0.1"}, Documents: docs, Auth: store}, watcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.StartContext(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("server shutdown: %v", err)
+		}
+	}()
+	base := "http://" + addr
+	for i := 0; i < 100; i++ {
+		if resp, err := http.Get(base + "/healthz/"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	admin := newTestSession(t, base)
+	admin.login("admin", "admin-password-long-enough-123")
+	admin.get("/")
+	alice := newTestSession(t, base)
+	alice.login("alice", "alice-pass-long-1")
+	alice.get("/")
+	bob := newTestSession(t, base)
+	bob.login("bob", "bob-pass-long-1")
+	bob.get("/")
+	writer := newTestSession(t, base)
+	writer.login("writer", "writer-pass-long-1")
+	writer.get("/")
+
+	// Keep an unrelated staged README draft and a different unstaged README edit.
+	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Staged readme\n"), 0644)
+	gitOut(dir, "add", "README.md")
+	os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Unstaged readme\n"), 0644)
+
+	// 1. Bob creates a beta task -> hidden from Alice's board HTML and API publishStatus!
+	c, body := bob.postJSON("/api/tasks/", url.Values{
+		"title":  {"Beta pending"},
+		"area":   {"code"},
+		"system": {"beta"},
+	})
+	if c != http.StatusCreated {
+		t.Fatalf("bob create beta task: %d %s", c, body)
+	}
+	var bobCreated struct {
+		ID            string                  `json:"id"`
+		PublishStatus workspace.PublishStatus `json:"publishStatus"`
+	}
+	json.Unmarshal([]byte(body), &bobCreated)
+	if bobCreated.PublishStatus.PendingCount != 1 || !bobCreated.PublishStatus.CanPublish {
+		t.Fatalf("unexpected bob publish status: %+v", bobCreated.PublishStatus)
+	}
+
+	_, aliceHTML := alice.get("/?view=board")
+	if strings.Contains(aliceHTML, "publish-banner") || strings.Contains(aliceHTML, bobCreated.ID) {
+		t.Fatalf("alice board leaked hidden beta pending banner or path")
+	}
+
+	// Alice creates an alpha task -> Alice's publishStatus counts ONLY alpha (not beta)!
+	c, body = alice.postJSON("/api/tasks/", url.Values{
+		"title":  {"Alpha pending"},
+		"area":   {"code"},
+		"system": {"alpha"},
+	})
+	if c != http.StatusCreated {
+		t.Fatalf("alice create alpha task: %d %s", c, body)
+	}
+	var aliceCreated struct {
+		ID            string                  `json:"id"`
+		PublishStatus workspace.PublishStatus `json:"publishStatus"`
+	}
+	json.Unmarshal([]byte(body), &aliceCreated)
+	if aliceCreated.PublishStatus.PendingCount != 1 || len(aliceCreated.PublishStatus.PendingFiles) != 1 || !strings.Contains(aliceCreated.PublishStatus.PendingFiles[0], aliceCreated.ID) {
+		t.Fatalf("alice publish status leaked hidden beta file: %+v", aliceCreated.PublishStatus)
+	}
+
+	// 2. Mixed batch: Alice CANNOT publish while beta also has pending changes.
+	// Verify refs, index, and local drafts remain completely unchanged after 403!
+	beforeBare := gitOut(bare, "rev-parse", "refs/heads/main")
+	beforeHead := gitOut(dir, "rev-parse", "HEAD")
+	beforeIndex := gitOut(dir, "diff", "--cached")
+	c, denyBody := alice.postJSON("/api/publish/", url.Values{})
+	if c != http.StatusForbidden {
+		t.Fatalf("mixed batch publish returned %d %s, want 403", c, denyBody)
+	}
+	if strings.Contains(denyBody, "beta") || strings.Contains(denyBody, bobCreated.ID) {
+		t.Fatalf("publish denial leaked hidden project/task name: %s", denyBody)
+	}
+	if gitOut(bare, "rev-parse", "refs/heads/main") != beforeBare ||
+		gitOut(dir, "rev-parse", "HEAD") != beforeHead ||
+		gitOut(dir, "diff", "--cached") != beforeIndex {
+		t.Fatalf("denied mixed publish mutated git refs or index")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "# Unstaged readme\n" {
+		t.Fatalf("denied publish altered unrelated local draft")
+	}
+
+	// 3. Instruction-only account (writer) sees no Publish button and gets 403 on POST /api/publish/.
+	_, writerHTML := writer.get("/?view=board")
+	if strings.Contains(writerHTML, "data-publish-tasks") {
+		t.Fatalf("instruction-only account saw Publish button")
+	}
+	if c, _ := writer.postJSON("/api/publish/", url.Values{}); c != http.StatusForbidden {
+		t.Fatalf("instruction-only publish returned %d, want 403", c)
+	}
+
+	// Admin publishes the mixed batch so checkout is clean for transfer & revocation tests.
+	if c, b := admin.postJSON("/api/publish/", url.Values{}); c != http.StatusOK {
+		t.Fatalf("admin publish mixed batch: %d %s", c, b)
+	}
+
+	// 4. Transfer without rights on both sides (alpha -> beta edited locally in checkout):
+	// Alice has alpha edit+move only, so POST /api/publish/ MUST return 403 with unchanged refs/index!
+	alphaPath := filepath.Join(dir, "tasks", "ready", "alpha-one.md")
+	origAlpha, _ := os.ReadFile(alphaPath)
+	os.WriteFile(alphaPath, []byte(strings.Replace(string(origAlpha), `system: "alpha"`, `system: "beta"`, 1)), 0644)
+	beforeBare = gitOut(bare, "rev-parse", "refs/heads/main")
+	beforeHead = gitOut(dir, "rev-parse", "HEAD")
+	beforeIndex = gitOut(dir, "diff", "--cached")
+	if c, b := alice.postJSON("/api/publish/", url.Values{}); c != http.StatusForbidden {
+		t.Fatalf("transfer without rights on both sides returned %d %s, want 403", c, b)
+	}
+	if gitOut(bare, "rev-parse", "refs/heads/main") != beforeBare ||
+		gitOut(dir, "rev-parse", "HEAD") != beforeHead ||
+		gitOut(dir, "diff", "--cached") != beforeIndex {
+		t.Fatalf("denied transfer publish mutated git refs or index")
+	}
+	// Restore alpha-one and make an authorized alpha-only edit.
+	os.WriteFile(alphaPath, origAlpha, 0644)
+	_, alphaJSON := alice.get("/api/tasks/?id=alpha-one")
+	var alphaDetail struct {
+		State    string `json:"state"`
+		Revision string `json:"revision"`
+	}
+	json.Unmarshal([]byte(alphaJSON), &alphaDetail)
+	if c, b := alice.postJSON("/api/tasks/edit/", url.Values{
+		"id":                {"alpha-one"},
+		"expected_state":    {alphaDetail.State},
+		"expected_revision": {alphaDetail.Revision},
+		"target_state":      {alphaDetail.State},
+		"title":             {"Alpha authorized update"},
+	}); c != 200 {
+		t.Fatalf("alice edit alpha-one: %d %s", c, b)
+	}
+
+	// 5. Revocation with an open session: revoke alice's alpha edit/move grant -> immediate 403!
+	if err := store.SetTeamProjectGrant(context.Background(), alphaTeam.ID, "alpha", true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if c, b := alice.postJSON("/api/publish/", url.Values{}); c != http.StatusForbidden {
+		t.Fatalf("revoked alice publish returned %d %s, want 403", c, b)
+	}
+
+	// 6. Restore alice's grant -> authorized publish succeeds, commits ONLY alpha-one.md,
+	// and sends WS notice to alice while sending ZERO WS notices to bob (beta-only)!
+	if err := store.SetTeamProjectGrant(context.Background(), alphaTeam.ID, "alpha", true, true, true); err != nil {
+		t.Fatal(err)
+	}
+	wsURL := "ws://" + addr + "/api/ws/"
+	dialWS := func(sess *testSession) *websocket.Conn {
+		dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer dcancel()
+		conn, _, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
+			HTTPHeader: http.Header{"Origin": []string{base}, "Cookie": []string{sess.cookieHeader()}},
+		})
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		return conn
+	}
+	aliceWS := dialWS(alice)
+	defer aliceWS.Close(websocket.StatusNormalClosure, "")
+	bobWS := dialWS(bob)
+	defer bobWS.Close(websocket.StatusNormalClosure, "")
+
+	readLoop := func(conn *websocket.Conn) (<-chan string, context.CancelFunc) {
+		ch := make(chan string, 8)
+		rctx, rcancel := context.WithCancel(context.Background())
+		go func() {
+			for {
+				_, msg, err := conn.Read(rctx)
+				if err != nil {
+					return
+				}
+				ch <- string(msg)
+			}
+		}()
+		return ch, rcancel
+	}
+	aliceMsgs, cancelAliceWS := readLoop(aliceWS)
+	defer cancelAliceWS()
+	bobMsgs, cancelBobWS := readLoop(bobWS)
+	defer cancelBobWS()
+
+	c, pubBody := alice.postJSON("/api/publish/", url.Values{})
+	if c != http.StatusOK {
+		t.Fatalf("authorized alice publish failed: %d %s", c, pubBody)
+	}
+	var pubResp struct {
+		Commit string   `json:"commit"`
+		Files  []string `json:"files"`
+	}
+	json.Unmarshal([]byte(pubBody), &pubResp)
+	committedFiles := gitOut(bare, "show", "--name-only", "--pretty=format:", pubResp.Commit)
+	if committedFiles != "tasks/ready/alpha-one.md" {
+		t.Fatalf("expected commit to contain only tasks/ready/alpha-one.md, got %q", committedFiles)
+	}
+	select {
+	case msg := <-aliceMsgs:
+		if !strings.Contains(msg, `"ws-signal"`) {
+			t.Fatalf("unexpected alice WS msg: %s", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("alice did not receive WS notice after publishing alpha")
+	}
+	select {
+	case leaked := <-bobMsgs:
+		t.Fatalf("beta-only viewer bob received WS notice for alpha publish: %s", leaked)
+	case <-time.After(350 * time.Millisecond):
+	}
+}

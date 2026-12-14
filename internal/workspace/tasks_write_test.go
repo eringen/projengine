@@ -332,7 +332,7 @@ func TestPublishTasksPreservesUnrelatedDraftsAndRecoversRejectedPush(t *testing.
 		t.Fatalf("unexpected publish status: %+v", st)
 	}
 
-	res, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "publish task")
+	res, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "publish task", nil)
 	if err != nil || res.Commit == "" {
 		t.Fatalf("publish failed: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestPublishTasksPreservesUnrelatedDraftsAndRecoversRejectedPush(t *testing.
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "should reject"); !errors.Is(err, ErrPublishConflict) {
+	if _, err := docs.PublishTasks(t.Context(), pub, "alice", "alice@example.invalid", "should reject", nil); !errors.Is(err, ErrPublishConflict) {
 		t.Fatalf("expected ErrPublishConflict on diverged branch, got %v", err)
 	}
 	// Local task edit and unrelated draft must still be preserved on disk.

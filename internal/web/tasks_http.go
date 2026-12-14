@@ -3,12 +3,150 @@ package web
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/eringen/projengine/internal/auth"
 	"github.com/eringen/projengine/internal/workspace"
 	"github.com/labstack/echo/v4"
 )
+
+func canPublishChange(perms auth.Permissions, ch workspace.PendingTaskChange) bool {
+	if perms.User.Disabled {
+		return false
+	}
+	if perms.User.IsAdmin {
+		return true
+	}
+	if ch.Unknown || ch.IsDelete {
+		return false
+	}
+	if ch.IsCreate {
+		if !perms.CanEditTasks(ch.NewSystem) {
+			return false
+		}
+		if ch.NewState != "inbox" && !perms.CanMoveTasks(ch.NewSystem) {
+			return false
+		}
+		if ch.NewOwner != "" && (ch.NewState != "active" || ch.NewOwner != perms.User.Username) {
+			return false
+		}
+		return true
+	}
+	if !perms.CanViewProject(ch.OldSystem) || !perms.CanViewProject(ch.NewSystem) {
+		return false
+	}
+	if ch.NewSystem != ch.OldSystem {
+		if !perms.CanEditTasks(ch.OldSystem) || !perms.CanEditTasks(ch.NewSystem) {
+			return false
+		}
+		if ch.IsMove && (!perms.CanMoveTasks(ch.OldSystem) || !perms.CanMoveTasks(ch.NewSystem)) {
+			return false
+		}
+	}
+	if ch.IsContentEdit {
+		if !perms.CanEditTasks(ch.OldSystem) || !perms.CanEditTasks(ch.NewSystem) {
+			return false
+		}
+	}
+	if ch.IsMove {
+		if !perms.CanMoveTasks(ch.OldSystem) || !perms.CanMoveTasks(ch.NewSystem) {
+			return false
+		}
+	}
+	if !ch.IsContentEdit && !ch.IsMove {
+		if !perms.CanEditTasks(ch.OldSystem) && !perms.CanMoveTasks(ch.OldSystem) {
+			return false
+		}
+	}
+	if ch.OldState == "active" && (ch.IsMove || ch.NewOwner != ch.OldOwner) {
+		if !perms.CanTransferActiveClaim(ch.OldOwner) {
+			return false
+		}
+	}
+	if ch.NewOwner != ch.OldOwner {
+		if ch.NewState == "active" {
+			if ch.NewOwner != perms.User.Username {
+				return false
+			}
+		} else if ch.NewOwner != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func publishAuthorizer(perms auth.Permissions) workspace.PublishAuthorizer {
+	return func(changes []workspace.PendingTaskChange) error {
+		if perms.User.Disabled {
+			return workspace.ErrPublishForbidden
+		}
+		if perms.User.IsAdmin {
+			return nil
+		}
+		for _, ch := range changes {
+			if !canPublishChange(perms, ch) {
+				return workspace.ErrPublishForbidden
+			}
+		}
+		return nil
+	}
+}
+
+func canViewPendingChange(perms auth.Permissions, ch workspace.PendingTaskChange) bool {
+	if perms.User.Disabled {
+		return false
+	}
+	if perms.User.IsAdmin {
+		return true
+	}
+	if ch.Unknown {
+		return false
+	}
+	systems := ch.Systems()
+	if len(systems) == 0 {
+		return false
+	}
+	for _, sys := range systems {
+		if !perms.CanViewProject(sys) {
+			return false
+		}
+	}
+	return true
+}
+
+func filterPublishStatus(st workspace.PublishStatus, perms auth.Permissions) workspace.PublishStatus {
+	out := workspace.PublishStatus{
+		PublishedMode:  st.PublishedMode,
+		TasksWritable:  st.TasksWritable,
+		CheckoutBehind: st.CheckoutBehind,
+		PendingFiles:   []string{},
+	}
+	if !st.PublishedMode {
+		return out
+	}
+	if perms.User.IsAdmin || perms.CanEditInstructions() {
+		out.UnrelatedEdits = st.UnrelatedEdits
+	}
+	visible := []workspace.PendingTaskChange{}
+	fileSet := map[string]bool{}
+	for _, ch := range st.Changes {
+		if !canViewPendingChange(perms, ch) {
+			continue
+		}
+		visible = append(visible, ch)
+		for _, f := range ch.Files {
+			fileSet[f] = true
+		}
+	}
+	for f := range fileSet {
+		out.PendingFiles = append(out.PendingFiles, f)
+	}
+	sort.Strings(out.PendingFiles)
+	out.PendingCount = len(visible)
+	out.CanPublish = st.PublishedMode && st.TasksWritable && len(visible) > 0 && publishAuthorizer(perms)(visible) == nil
+	return out
+}
 
 func taskAuthorizer(perms auth.Permissions) workspace.TaskAuthorizer {
 	return func(check workspace.TaskAuthCheck) error {
@@ -52,7 +190,7 @@ func taskAuthorizer(perms auth.Permissions) workspace.TaskAuthorizer {
 
 func taskErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, workspace.ErrForbidden), errors.Is(err, workspace.ErrTasksReadOnly), errors.Is(err, workspace.ErrReadOnly):
+	case errors.Is(err, workspace.ErrForbidden), errors.Is(err, workspace.ErrPublishForbidden), errors.Is(err, workspace.ErrTasksReadOnly), errors.Is(err, workspace.ErrReadOnly):
 		return http.StatusForbidden
 	case errors.Is(err, workspace.ErrDocument):
 		return http.StatusNotFound
@@ -147,7 +285,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
 		watcher.Refresh(c.Request().Context())
-		pub := docs.PublishStatus(c.Request().Context(), watcher.Published)
+		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		return c.JSON(http.StatusCreated, map[string]any{
 			"id":            rec.Task.ID,
 			"state":         rec.State,
@@ -204,7 +342,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
 		watcher.Refresh(c.Request().Context())
-		pub := docs.PublishStatus(c.Request().Context(), watcher.Published)
+		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		return c.JSON(http.StatusOK, map[string]any{
 			"id":            rec.Task.ID,
 			"state":         rec.State,
@@ -242,7 +380,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
 		watcher.Refresh(c.Request().Context())
-		pub := docs.PublishStatus(c.Request().Context(), watcher.Published)
+		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		return c.JSON(http.StatusOK, map[string]any{
 			"id":            rec.Task.ID,
 			"state":         rec.State,
@@ -254,23 +392,31 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 
 	// Explicit Publish for --published-repo mode.
 	e.POST("/api/publish/", func(c echo.Context) error {
-		perms, _, _, ok := authenticateRequest(c, store)
+		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
 		}
-		if !perms.User.IsAdmin && !perms.CanCreateAnyTask() && !perms.CanMoveAnyTask() && !perms.CanEditInstructions() {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "You do not have permission to publish changes"})
+		if !perms.User.IsAdmin && !perms.CanCreateAnyTask() && !perms.CanMoveAnyTask() {
+			return c.JSON(http.StatusForbidden, map[string]string{"error": "You do not have permission to publish task changes"})
 		}
 		if docs == nil || watcher.Published == nil {
 			return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": workspace.ErrPublishDisabled.Error()})
 		}
-		res, err := docs.PublishTasks(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", strings.TrimSpace(c.FormValue("message")))
+		// Re-verify live permissions inside both writer locks against the entire pending change set.
+		authorize := func(changes []workspace.PendingTaskChange) error {
+			fresh, _, err := store.LookupSession(c.Request().Context(), token)
+			if err != nil {
+				return workspace.ErrPublishForbidden
+			}
+			return publishAuthorizer(fresh)(changes)
+		}
+		res, err := docs.PublishTasks(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", strings.TrimSpace(c.FormValue("message")), authorize)
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
 		watcher.Refresh(c.Request().Context())
-		hub.NotifyPublish()
-		pub := docs.PublishStatus(c.Request().Context(), watcher.Published)
+		hub.NotifyPublish(res.Systems, res.HasUnknown && len(res.Systems) == 0)
+		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		return c.JSON(http.StatusOK, map[string]any{
 			"commit":        res.Commit,
 			"files":         res.Files,

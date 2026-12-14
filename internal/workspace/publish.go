@@ -1,11 +1,15 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -14,20 +18,54 @@ var (
 	ErrNothingToPublish = errors.New("no pending task changes to publish")
 	ErrPublishConflict  = errors.New("published branch moved ahead; sync the workspace before publishing")
 	ErrPublishDisabled  = errors.New("publishing requires a configured published repository and writable tasks")
+	ErrPublishForbidden = errors.New("cannot publish: the working checkout contains pending task changes you are not authorized to publish")
 )
 
+type PendingTaskChange struct {
+	ID            string   `json:"id,omitempty"`
+	Files         []string `json:"files"`
+	OldState      string   `json:"oldState,omitempty"`
+	NewState      string   `json:"newState,omitempty"`
+	OldSystem     string   `json:"oldSystem,omitempty"`
+	NewSystem     string   `json:"newSystem,omitempty"`
+	OldOwner      string   `json:"oldOwner,omitempty"`
+	NewOwner      string   `json:"newOwner,omitempty"`
+	IsCreate      bool     `json:"isCreate,omitempty"`
+	IsDelete      bool     `json:"isDelete,omitempty"`
+	IsMove        bool     `json:"isMove,omitempty"`
+	IsContentEdit bool     `json:"isContentEdit,omitempty"`
+	Unknown       bool     `json:"unknown,omitempty"`
+}
+
+func (c PendingTaskChange) Systems() []string {
+	out := []string{}
+	if c.OldSystem != "" {
+		out = append(out, c.OldSystem)
+	}
+	if c.NewSystem != "" && c.NewSystem != c.OldSystem {
+		out = append(out, c.NewSystem)
+	}
+	return out
+}
+
+type PublishAuthorizer func(changes []PendingTaskChange) error
+
 type PublishStatus struct {
-	PublishedMode  bool     `json:"publishedMode"`
-	TasksWritable  bool     `json:"tasksWritable"`
-	PendingFiles   []string `json:"pendingFiles"`
-	PendingCount   int      `json:"pendingCount"`
-	CheckoutBehind bool     `json:"checkoutBehind"`
-	UnrelatedEdits bool     `json:"unrelatedEdits"`
+	PublishedMode  bool                `json:"publishedMode"`
+	TasksWritable  bool                `json:"tasksWritable"`
+	CanPublish     bool                `json:"canPublish"`
+	PendingFiles   []string            `json:"pendingFiles"`
+	PendingCount   int                 `json:"pendingCount"`
+	CheckoutBehind bool                `json:"checkoutBehind"`
+	UnrelatedEdits bool                `json:"unrelatedEdits"`
+	Changes        []PendingTaskChange `json:"-"`
 }
 
 type PublishResult struct {
-	Commit string   `json:"commit"`
-	Files  []string `json:"files"`
+	Commit     string   `json:"commit"`
+	Files      []string `json:"files"`
+	Systems    []string `json:"-"`
+	HasUnknown bool     `json:"-"`
 }
 
 func (p *Published) Repo() string {
@@ -53,32 +91,252 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
+func runGitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+	return cmd.Output()
+}
+
+func parsePorcelainZ(raw []byte) (taskPaths []string, unrelated bool) {
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if strings.HasPrefix(p, "tasks/") {
+			if !seen[p] {
+				seen[p] = true
+				taskPaths = append(taskPaths, p)
+			}
+		} else if p != ".projengine.lock" {
+			unrelated = true
+		}
+	}
+	parts := bytes.Split(raw, []byte{0})
+	for i := 0; i < len(parts); i++ {
+		entry := string(parts[i])
+		if len(entry) < 4 {
+			continue
+		}
+		x, y := entry[0], entry[1]
+		file := entry[3:]
+		add(file)
+		if (x == 'R' || x == 'C' || y == 'R' || y == 'C') && i+1 < len(parts) {
+			i++
+			add(string(parts[i]))
+		}
+	}
+	sort.Strings(taskPaths)
+	return taskPaths, unrelated
+}
+
+func parseTaskPath(p string) (state, id string, ok bool) {
+	parts := strings.Split(p, "/")
+	if len(parts) != 3 || parts[0] != "tasks" || !ValidState(parts[1]) || !strings.HasSuffix(parts[2], ".md") {
+		return "", "", false
+	}
+	id = strings.TrimSuffix(parts[2], ".md")
+	if !slug.MatchString(id) {
+		return "", "", false
+	}
+	return parts[1], id, true
+}
+
+func taskContentEdited(headTask, workTask Task, headRaw, workRaw []byte) bool {
+	if headTask.Title != workTask.Title ||
+		headTask.Area != workTask.Area ||
+		headTask.System != workTask.System ||
+		headTask.Created != workTask.Created {
+		return true
+	}
+	headSecs := ExtractRawSections(headRaw)
+	workSecs := ExtractRawSections(workRaw)
+	for _, name := range SectionNames {
+		if headSecs[name] != workSecs[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Documents) inspectPendingTaskChanges(ctx context.Context, taskPaths []string) []PendingTaskChange {
+	type parsedSide struct {
+		path  string
+		state string
+		task  Task
+		raw   []byte
+	}
+	headByID := map[string][]parsedSide{}
+	workByID := map[string][]parsedSide{}
+	changes := []PendingTaskChange{}
+
+	root, rootErr := os.OpenRoot(d.Workspace)
+	if rootErr == nil {
+		defer root.Close()
+	}
+
+	for _, p := range taskPaths {
+		state, id, ok := parseTaskPath(p)
+		if !ok {
+			changes = append(changes, PendingTaskChange{Files: []string{p}, Unknown: true})
+			continue
+		}
+		var hasHead, hasWork bool
+		var headSide, workSide parsedSide
+		var unknown bool
+
+		if hb, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", "HEAD:"+p); err == nil {
+			hasHead = true
+			if tk, err := Parse(hb, state, path.Base(p)); err == nil && tk.ID == id {
+				headSide = parsedSide{path: p, state: state, task: tk, raw: hb}
+			} else {
+				unknown = true
+			}
+		}
+		if rootErr == nil {
+			if _, statErr := regularPath(root, p); statErr == nil {
+				if wb, err := readRootFile(root, p); err == nil {
+					hasWork = true
+					if tk, err := Parse(wb, state, path.Base(p)); err == nil && tk.ID == id {
+						workSide = parsedSide{path: p, state: state, task: tk, raw: wb}
+					} else {
+						unknown = true
+					}
+				} else {
+					unknown = true
+				}
+			} else if _, lerr := root.Lstat(p); lerr == nil {
+				// Symlink, directory, oversized, or non-regular entry under tasks/.
+				unknown = true
+			}
+		} else {
+			unknown = true
+		}
+
+		if unknown || (!hasHead && !hasWork) {
+			changes = append(changes, PendingTaskChange{ID: id, Files: []string{p}, Unknown: true})
+			continue
+		}
+		if hasHead {
+			headByID[id] = append(headByID[id], headSide)
+		}
+		if hasWork {
+			workByID[id] = append(workByID[id], workSide)
+		}
+	}
+
+	allIDs := map[string]bool{}
+	for id := range headByID {
+		allIDs[id] = true
+	}
+	for id := range workByID {
+		allIDs[id] = true
+	}
+	sortedIDs := make([]string, 0, len(allIDs))
+	for id := range allIDs {
+		sortedIDs = append(sortedIDs, id)
+	}
+	sort.Strings(sortedIDs)
+
+	for _, id := range sortedIDs {
+		heads := headByID[id]
+		works := workByID[id]
+		if len(heads) > 1 || len(works) > 1 {
+			files := []string{}
+			for _, s := range heads {
+				files = append(files, s.path)
+			}
+			for _, s := range works {
+				files = append(files, s.path)
+			}
+			sort.Strings(files)
+			changes = append(changes, PendingTaskChange{ID: id, Files: files, Unknown: true})
+			continue
+		}
+		switch {
+		case len(heads) == 0 && len(works) == 1:
+			w := works[0]
+			changes = append(changes, PendingTaskChange{
+				ID:        id,
+				Files:     []string{w.path},
+				NewState:  w.state,
+				NewSystem: w.task.System,
+				NewOwner:  w.task.Owner,
+				IsCreate:  true,
+			})
+		case len(heads) == 1 && len(works) == 0:
+			h := heads[0]
+			changes = append(changes, PendingTaskChange{
+				ID:        id,
+				Files:     []string{h.path},
+				OldState:  h.state,
+				OldSystem: h.task.System,
+				OldOwner:  h.task.Owner,
+				IsDelete:  true,
+			})
+		case len(heads) == 1 && len(works) == 1:
+			h, w := heads[0], works[0]
+			files := []string{w.path}
+			if h.path != w.path {
+				files = []string{h.path, w.path}
+				sort.Strings(files)
+			}
+			changes = append(changes, PendingTaskChange{
+				ID:            id,
+				Files:         files,
+				OldState:      h.state,
+				NewState:      w.state,
+				OldSystem:     h.task.System,
+				NewSystem:     w.task.System,
+				OldOwner:      h.task.Owner,
+				NewOwner:      w.task.Owner,
+				IsMove:        h.state != w.state,
+				IsContentEdit: taskContentEdited(h.task, w.task, h.raw, w.raw),
+			})
+		}
+	}
+	return changes
+}
+
+func readRootFile(root *os.Root, name string) ([]byte, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, maxTaskBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(buf) > maxTaskBytes {
+		return nil, ErrDocument
+	}
+	return buf, nil
+}
+
 func (d *Documents) PublishStatus(ctx context.Context, published *Published) PublishStatus {
 	st := PublishStatus{
 		PublishedMode: published != nil,
 		TasksWritable: d != nil && d.TasksWritable(),
 		PendingFiles:  []string{},
+		Changes:       []PendingTaskChange{},
 	}
 	if d == nil || published == nil {
 		return st
 	}
-	out, err := runGit(ctx, d.Workspace, "status", "--porcelain=v1", "-uall")
+	raw, err := runGitBytes(ctx, d.Workspace, "status", "--porcelain=v1", "-z", "-uall")
 	if err == nil {
-		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-			if len(line) < 4 {
-				continue
-			}
-			file := strings.TrimSpace(line[3:])
-			if idx := strings.Index(file, " -> "); idx >= 0 {
-				file = file[idx+4:]
-			}
-			if strings.HasPrefix(file, "tasks/") {
-				st.PendingFiles = append(st.PendingFiles, file)
-			} else if file != ".projengine.lock" {
-				st.UnrelatedEdits = true
-			}
+		taskPaths, unrelated := parsePorcelainZ(raw)
+		st.UnrelatedEdits = unrelated
+		st.PendingFiles = taskPaths
+		if len(taskPaths) > 0 {
+			st.Changes = d.inspectPendingTaskChanges(ctx, taskPaths)
+			st.PendingCount = len(st.Changes)
 		}
-		st.PendingCount = len(st.PendingFiles)
+		st.CanPublish = st.TasksWritable && st.PendingCount > 0
 	}
 	pubHead, err1 := runGit(ctx, published.repo, "rev-parse", "--verify", "--end-of-options", published.ref+"^{commit}")
 	chkHead, err2 := runGit(ctx, d.Workspace, "rev-parse", "--verify", "HEAD^{commit}")
@@ -90,9 +348,9 @@ func (d *Documents) PublishStatus(ctx context.Context, published *Published) Pub
 
 // PublishTasks stages and commits only pending changes under tasks/, preserving
 // unrelated local drafts, and pushes cleanly to the published repository without
-// force-pushing. If push is rejected, the temporary commit is rolled back via
-// mixed reset so local task edits remain intact for recovery.
-func (d *Documents) PublishTasks(ctx context.Context, published *Published, actorName, actorEmail, message string) (PublishResult, error) {
+// force-pushing. Authorization is checked under both writer locks against the
+// entire pending change set before staging anything.
+func (d *Documents) PublishTasks(ctx context.Context, published *Published, actorName, actorEmail, message string, authorize PublishAuthorizer) (PublishResult, error) {
 	if d == nil || published == nil || !d.TasksWritable() {
 		return PublishResult{}, ErrPublishDisabled
 	}
@@ -103,8 +361,13 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 	defer unlock()
 
 	st := d.PublishStatus(ctx, published)
-	if st.PendingCount == 0 {
+	if len(st.Changes) == 0 {
 		return PublishResult{}, ErrNothingToPublish
+	}
+	if authorize != nil {
+		if err := authorize(st.Changes); err != nil {
+			return PublishResult{}, err
+		}
 	}
 	if st.CheckoutBehind {
 		return PublishResult{}, ErrPublishConflict
@@ -123,7 +386,7 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 		actorEmail = actorName + "@projengine.local"
 	}
 	if strings.TrimSpace(message) == "" {
-		message = fmt.Sprintf("update %d task change(s)", st.PendingCount)
+		message = fmt.Sprintf("update %d task change(s)", len(st.Changes))
 	}
 
 	// Stage only tasks/ so unrelated drafts elsewhere in the checkout stay untouched.
@@ -151,5 +414,21 @@ func (d *Documents) PublishTasks(ctx context.Context, published *Published, acto
 		_, _ = runGit(ctx, d.Workspace, "reset", "--mixed", prevHead)
 		return PublishResult{}, ErrPublishConflict
 	}
-	return PublishResult{Commit: newHead, Files: st.PendingFiles}, nil
+
+	sysSet := map[string]bool{}
+	hasUnknown := false
+	for _, ch := range st.Changes {
+		if ch.Unknown {
+			hasUnknown = true
+		}
+		for _, sys := range ch.Systems() {
+			sysSet[sys] = true
+		}
+	}
+	systems := make([]string, 0, len(sysSet))
+	for sys := range sysSet {
+		systems = append(systems, sys)
+	}
+	sort.Strings(systems)
+	return PublishResult{Commit: newHead, Files: st.PendingFiles, Systems: systems, HasUnknown: hasUnknown}, nil
 }

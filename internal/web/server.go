@@ -400,7 +400,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			p := data(w.Snapshot(), c.QueryParams(), perms)
 			p.CSRF = pubengine.CsrfToken(c)
 			p.TasksWritable = docs != nil && docs.TasksWritable()
-			p.Publish = docs.PublishStatus(c.Request().Context(), w.Published)
+			p.Publish = filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {
 				return err

@@ -194,8 +194,11 @@ func (h *WSHub) NotifySnapshotChange(prev, next workspace.Snapshot) {
 	}
 }
 
-func (h *WSHub) NotifyPublish() {
+func (h *WSHub) NotifyPublish(systems []string, adminOnly bool) {
 	if h == nil || h.store == nil {
+		return
+	}
+	if !adminOnly && len(systems) == 0 {
 		return
 	}
 	payload := h.nextNotice("pub")
@@ -208,7 +211,16 @@ func (h *WSHub) NotifyPublish() {
 			h.remove(c)
 			continue
 		}
-		if perms.User.IsAdmin || perms.AllProjects || perms.CanCreateAnyTask() || perms.CanMoveAnyTask() || perms.CanEditInstructions() {
+		deliver := perms.User.IsAdmin || (!adminOnly && perms.AllProjects)
+		if !deliver && !adminOnly {
+			for _, sys := range systems {
+				if perms.CanViewProject(sys) {
+					deliver = true
+					break
+				}
+			}
+		}
+		if deliver {
 			enqueue(c, payload)
 		}
 	}
