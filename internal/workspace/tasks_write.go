@@ -724,6 +724,10 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 		}
 	}
 
+	// Track explicit content/metadata edits separately from transition-required ownership updates.
+	hasFieldEdit := len(fieldUpdates) > 0
+	isExplicitOwnerEdit := false
+
 	// Compute resulting owner according to transition & ownership rules.
 	targetOwner := stored.Owner
 	if isMove {
@@ -731,19 +735,34 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 		case "active":
 			if input.Owner != nil {
 				targetOwner = strings.TrimSpace(*input.Owner)
-			} else if strings.TrimSpace(targetOwner) == "" {
+				if targetOwner != strings.TrimSpace(input.ActorUsername) {
+					isExplicitOwnerEdit = true
+				}
+			} else {
 				targetOwner = strings.TrimSpace(input.ActorUsername)
 			}
 		case "done":
-			if input.Owner != nil && strings.TrimSpace(*input.Owner) != "" {
-				targetOwner = strings.TrimSpace(*input.Owner)
+			if input.Owner != nil {
+				nextOwner := strings.TrimSpace(*input.Owner)
+				if nextOwner != stored.Owner {
+					targetOwner = nextOwner
+					isExplicitOwnerEdit = true
+				}
 			}
 		default:
 			// Exiting to inbox or ready always clears owner.
 			targetOwner = ""
+			if input.Owner != nil && strings.TrimSpace(*input.Owner) != "" {
+				targetOwner = strings.TrimSpace(*input.Owner)
+				isExplicitOwnerEdit = true
+			}
 		}
 	} else if input.Owner != nil {
-		targetOwner = strings.TrimSpace(*input.Owner)
+		nextOwner := strings.TrimSpace(*input.Owner)
+		if nextOwner != stored.Owner {
+			targetOwner = nextOwner
+			isExplicitOwnerEdit = true
+		}
 	}
 	if targetOwner != stored.Owner {
 		fieldUpdates["owner"] = targetOwner
@@ -757,7 +776,7 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 			break
 		}
 	}
-	isEdit := len(fieldUpdates) > 0 || hasSectionChange
+	isEdit := hasFieldEdit || hasSectionChange || isExplicitOwnerEdit
 	isOwnerChange := targetOwner != stored.Owner || (currentState == "active" && isMove)
 
 	if authorize != nil {

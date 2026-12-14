@@ -439,6 +439,85 @@ test('title-only edit preserves bundled and custom areas byte-for-byte on deskto
  }
 });
 
+test('move-only user claims via drag-and-drop and releases/completes via keyboard controls without edit rights',async({browser})=>{
+ const adminCtx=await browser.newContext();
+ const moverCtx=await browser.newContext();
+ const adminPage=await adminCtx.newPage();
+ const moverPage=await moverCtx.newPage();
+ const errors=[];
+ adminPage.on('pageerror',e=>errors.push('admin: '+e.message));
+ moverPage.on('pageerror',e=>errors.push('mover: '+e.message));
+
+ const cardPath=path.join(dir,'tasks','ready','move-only-card.md');
+ const activeCardPath=path.join(dir,'tasks','active','move-only-card.md');
+ const doneCardPath=path.join(dir,'tasks','done','move-only-card.md');
+ await fs.writeFile(cardPath,task('move-only-card','Move only card','','gamma'));
+ try{
+  await loginAs(adminPage,adminUser,password,base+'/admin/?section=team');
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="username"]').fill('mover');
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="display_name"]').fill('Mover');
+  await adminPage.locator('form[action="/admin/users/create/"] input[name="password"]').fill('mover-browser-pass-1');
+  await adminPage.locator('form[action="/admin/users/create/"] button[type="submit"]').click();
+  await expect(adminPage.locator('[data-user-row="mover"]')).toBeVisible();
+
+  await adminPage.locator('form[action="/admin/teams/create/"] input[name="name"]').fill('Gamma Movers');
+  await adminPage.locator('form[action="/admin/teams/create/"] button[type="submit"]').click();
+  const teamCard=adminPage.locator('[data-team-card="Gamma Movers"]');
+  const moverOpt=await teamCard.locator('select[name="user_id"] option').filter({hasText:'mover'}).getAttribute('value');
+  await teamCard.locator('select[name="user_id"]').selectOption(moverOpt);
+  await teamCard.getByRole('button',{name:'Add member'}).click();
+  await teamCard.locator('input[name="project"]').fill('gamma');
+  // Grant View + Move ONLY (explicitly leave Edit tasks unchecked).
+  await teamCard.locator('input[name="can_move_tasks"]').check();
+  await teamCard.getByRole('button',{name:'Save grant'}).click();
+  await expect(teamCard.locator('.grant-row')).toContainText('view · move');
+
+  await loginAs(moverPage,'mover','mover-browser-pass-1',base+'/?view=board');
+  await expect(moverPage.locator('[data-open-create]')).toHaveCount(0);
+  const readyCard=moverPage.locator('[data-column-state="ready"] .task-card[data-task-id="move-only-card"]');
+  await expect(readyCard).toBeVisible();
+  await expect(readyCard).toHaveAttribute('draggable','true');
+
+  // 1. Claim Ready -> Active via HTML5 drag-and-drop.
+  await readyCard.dragTo(moverPage.locator('[data-column-state="active"]'));
+  const activeCard=moverPage.locator('[data-column-state="active"] .task-card[data-task-id="move-only-card"]');
+  await expect(activeCard).toBeVisible({timeout:5000});
+  await expect(activeCard).toContainText('mover');
+
+  // 2. Open detail dialog -> NO Edit task button, release Active -> Ready via keyboard Enter on quick-move.
+  await activeCard.click();
+  await expect(moverPage.locator('.detail-panel')).toBeVisible();
+  await expect(moverPage.locator('[data-open-edit]')).toHaveCount(0);
+  const toReady=moverPage.locator('.quick-move-btn[data-quick-move="ready"]');
+  await toReady.focus();
+  await moverPage.keyboard.press('Enter');
+  await expect(moverPage.locator('[data-column-state="ready"] .task-card[data-task-id="move-only-card"]')).toBeVisible({timeout:5000});
+  await expect(moverPage.locator('.detail-meta')).toContainText('Unassigned');
+
+  // 3. Re-claim Ready -> Active and complete Active -> Done via keyboard quick-move (owner retained).
+  const toActive=moverPage.locator('.quick-move-btn[data-quick-move="active"]');
+  await toActive.focus();
+  await moverPage.keyboard.press('Enter');
+  await expect(moverPage.locator('[data-column-state="active"] .task-card[data-task-id="move-only-card"]')).toBeVisible({timeout:5000});
+  const toDone=moverPage.locator('.quick-move-btn[data-quick-move="done"]');
+  await toDone.focus();
+  await moverPage.keyboard.press('Enter');
+  await expect(moverPage.locator('[data-column-state="done"] .task-card[data-task-id="move-only-card"]')).toBeVisible({timeout:5000});
+  await expect(moverPage.locator('.detail-meta')).toContainText('mover');
+
+  // Clean up mover & Gamma Movers.
+  await adminPage.locator('[data-user-row="mover"] form[action="/admin/users/delete/"] button').click();
+  await adminPage.locator('[data-team-card="Gamma Movers"] form[action="/admin/teams/delete/"] button').click();
+  expect(errors).toEqual([]);
+ }finally{
+  await fs.rm(cardPath,{force:true});
+  await fs.rm(activeCardPath,{force:true});
+  await fs.rm(doneCardPath,{force:true});
+  await adminCtx.close();
+  await moverCtx.close();
+ }
+});
+
 test('teams, visibility scoping, instruction grants, two-session WebSocket timing, and session expiry mid-edit',async({browser})=>{
  const adminCtx=await browser.newContext();
  const aliceCtx=await browser.newContext();

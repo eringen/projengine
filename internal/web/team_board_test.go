@@ -1074,3 +1074,163 @@ func TestPublishPermissionsAndVisibility(t *testing.T) {
 	case <-time.After(350 * time.Millisecond):
 	}
 }
+
+func TestMoveOnlyGrantClaimReleaseAndDenials(t *testing.T) {
+	base, dir, store, _, stop := startTeamFixture(t)
+	defer stop()
+
+	moverUser, err := store.CreateUser(context.Background(), "mover", "Mover", "mover-pass-long-1", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := store.CreateTeam(context.Background(), "Alpha Movers", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.AddTeamMember(context.Background(), team.ID, moverUser.ID)
+	// View + Move ONLY on alpha (NO Edit tasks); View ONLY on beta (NO Move or Edit).
+	store.SetTeamProjectGrant(context.Background(), team.ID, "alpha", true, false, true)
+	store.SetTeamProjectGrant(context.Background(), team.ID, "beta", true, false, false)
+
+	admin := newTestSession(t, base)
+	admin.login("admin", "admin-password-long-enough-123")
+	admin.get("/")
+
+	mover := newTestSession(t, base)
+	if code := mover.login("mover", "mover-pass-long-1"); code != http.StatusSeeOther {
+		t.Fatalf("mover login: %d", code)
+	}
+	mover.get("/?view=board")
+
+	readDetail := func(sess *testSession, id string) (state, rev, owner string) {
+		c, b := sess.get("/api/tasks/?id=" + id)
+		if c != 200 {
+			t.Fatalf("GET /api/tasks/?id=%s: %d %s", id, c, b)
+		}
+		var d struct {
+			State    string `json:"state"`
+			Revision string `json:"revision"`
+			Task     struct {
+				Owner string `json:"owner"`
+			} `json:"task"`
+		}
+		json.Unmarshal([]byte(b), &d)
+		return d.State, d.Revision, d.Task.Owner
+	}
+
+	// 1. Competing claim: alpha already has active task alpha-bob (owned by bob).
+	// Mover cannot claim alpha-one while alpha-bob is active; disk stays unchanged!
+	alphaOnePath := filepath.Join(dir, "tasks", "ready", "alpha-one.md")
+	beforeAlphaOne, _ := os.ReadFile(alphaOnePath)
+	st, rev, _ := readDetail(mover, "alpha-one")
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev}, "target_state": {"active"},
+	}); c != http.StatusUnprocessableEntity {
+		t.Fatalf("competing claim returned %d %s, want 422", c, b)
+	}
+	if after, _ := os.ReadFile(alphaOnePath); string(after) != string(beforeAlphaOne) {
+		t.Fatal("competing claim modified file")
+	}
+
+	// 2. Unauthorized handoff: mover cannot move bob's active task alpha-bob -> 403, file unchanged!
+	bobPath := filepath.Join(dir, "tasks", "active", "alpha-bob.md")
+	beforeBob, _ := os.ReadFile(bobPath)
+	bobSt, bobRev, _ := readDetail(mover, "alpha-bob")
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-bob"}, "expected_state": {bobSt}, "expected_revision": {bobRev}, "target_state": {"ready"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("unauthorized handoff returned %d %s, want 403", c, b)
+	}
+	if after, _ := os.ReadFile(bobPath); string(after) != string(beforeBob) {
+		t.Fatal("unauthorized handoff modified file")
+	}
+
+	// Admin finishes alpha-bob so alpha has a free active slot.
+	if c, b := admin.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-bob"}, "expected_state": {bobSt}, "expected_revision": {bobRev}, "target_state": {"done"},
+	}); c != 200 {
+		t.Fatalf("admin finish alpha-bob: %d %s", c, b)
+	}
+
+	// 3. Content edit bundled with a move MUST be denied (403) for a move-only user, leaving disk unchanged!
+	if c, b := mover.postJSON("/api/tasks/edit/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev},
+		"target_state": {"active"}, "title": {"Sneaky title edit"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("content edit bundled with move returned %d %s, want 403", c, b)
+	}
+	if after, _ := os.ReadFile(alphaOnePath); string(after) != string(beforeAlphaOne) {
+		t.Fatal("bundled content edit modified file")
+	}
+
+	// 4. Forged owner claim for another user MUST be denied (403).
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev},
+		"target_state": {"active"}, "owner": {"bob"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("forged owner claim returned %d %s, want 403", c, b)
+	}
+
+	// 5. Move without a grant (beta is view-only) MUST return 403, leaving disk unchanged!
+	betaPath := filepath.Join(dir, "tasks", "ready", "beta-one.md")
+	beforeBeta, _ := os.ReadFile(betaPath)
+	betaSt, betaRev, _ := readDetail(mover, "beta-one")
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"beta-one"}, "expected_state": {betaSt}, "expected_revision": {betaRev}, "target_state": {"inbox"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("move without grant returned %d %s, want 403", c, b)
+	}
+	if after, _ := os.ReadFile(betaPath); string(after) != string(beforeBeta) {
+		t.Fatal("move without grant modified file")
+	}
+
+	// 6. Move-only Ready -> Active assigns mover, Active -> Ready clears ownership,
+	// Ready -> Active (via /api/tasks/edit/ with no content edit) -> Done retains mover!
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev}, "target_state": {"active"},
+	}); c != 200 {
+		t.Fatalf("move-only ready->active failed: %d %s", c, b)
+	}
+	st, rev, owner := readDetail(mover, "alpha-one")
+	if st != "active" || owner != "mover" {
+		t.Fatalf("expected active owned by mover, got state=%q owner=%q", st, owner)
+	}
+
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev}, "target_state": {"ready"},
+	}); c != 200 {
+		t.Fatalf("move-only active->ready release failed: %d %s", c, b)
+	}
+	st, rev, owner = readDetail(mover, "alpha-one")
+	if st != "ready" || owner != "" {
+		t.Fatalf("expected ready with cleared owner, got state=%q owner=%q", st, owner)
+	}
+
+	// Same rules apply on /api/tasks/edit/ when only changing state (no content edit).
+	if c, b := mover.postJSON("/api/tasks/edit/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev}, "target_state": {"active"},
+	}); c != 200 {
+		t.Fatalf("move-only ready->active via /api/tasks/edit/ failed: %d %s", c, b)
+	}
+	st, rev, owner = readDetail(mover, "alpha-one")
+	if st != "active" || owner != "mover" {
+		t.Fatalf("expected active owned by mover via edit endpoint, got state=%q owner=%q", st, owner)
+	}
+
+	// Active -> Done retains mover's ownership.
+	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev}, "target_state": {"done"},
+	}); c != 200 {
+		t.Fatalf("move-only active->done failed: %d %s", c, b)
+	}
+	st, rev, owner = readDetail(mover, "alpha-one")
+	if st != "done" || owner != "mover" {
+		t.Fatalf("expected done retaining mover owner, got state=%q owner=%q", st, owner)
+	}
+
+	// Starter CLI checker accepts every resulting task file!
+	cmd := exec.Command("python3", filepath.Join(dir, "tools", "tasks.py"), "check")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tasks.py check failed after move-only workflow: %v\n%s", err, out)
+	}
+}

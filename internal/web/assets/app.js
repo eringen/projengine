@@ -535,6 +535,11 @@
         showFeedback(data?.error || 'Could not load task for editing.', true);
         return;
       }
+      if (!data.canEdit) {
+        closeTaskModal();
+        showFeedback(options.notice || 'You do not have permission to edit this task.', true);
+        return;
+      }
     } catch {
       closeTaskModal();
       showFeedback('Could not reach the server to load this task.', true);

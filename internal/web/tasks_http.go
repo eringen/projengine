@@ -176,11 +176,18 @@ func taskAuthorizer(perms auth.Permissions) workspace.TaskAuthorizer {
 			}
 		}
 		if check.TargetOwner != check.Stored.Owner && !perms.User.IsAdmin {
+			if !check.IsMove {
+				return workspace.ErrForbidden
+			}
 			if check.TargetState == "active" {
 				if check.TargetOwner != perms.User.Username {
 					return workspace.ErrForbidden
 				}
-			} else if check.TargetOwner != "" {
+			} else if check.TargetState == "inbox" || check.TargetState == "ready" {
+				if check.TargetOwner != "" {
+					return workspace.ErrForbidden
+				}
+			} else {
 				return workspace.ErrForbidden
 			}
 		}
