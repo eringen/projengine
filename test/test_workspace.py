@@ -25,6 +25,11 @@ class WorkspaceTest(unittest.TestCase):
             subprocess.run(["python3", str(workspace / "tools/tasks.py"), "new", "first-task",
                 "--title", "First task", "--area", "docs", "--system", "demo"], check=True, capture_output=True)
             self.assertTrue((workspace / "tasks/inbox/first-task.md").exists())
+            auto = subprocess.run(["python3", str(workspace / "tools/tasks.py"), "new",
+                "--title", "Auto ID task", "--area", "code", "--system", "demo"], check=True, capture_output=True, text=True)
+            auto_path = auto.stdout.strip()
+            self.assertRegex(auto_path, r"^tasks/inbox/tsk-[a-z0-9]+\.md$")
+            self.assertTrue((workspace / auto_path).exists())
             subprocess.run(["python3", str(workspace / "tools/tasks.py"), "check"], check=True, capture_output=True)
 
     def test_admin_setup_preserves_private_credentials(self):

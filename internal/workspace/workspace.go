@@ -35,6 +35,7 @@ type Task struct {
 	Created  string            `json:"created"`
 	Updated  string            `json:"updated"`
 	State    string            `json:"state"`
+	Revision string            `json:"revision,omitempty"`
 	Sections map[string]string `json:"sections"`
 }
 
@@ -126,6 +127,7 @@ func Parse(data []byte, state, name string) (Task, error) {
 	if state == "active" && task.Owner == "" {
 		return task, errors.New("active task has no owner")
 	}
+	task.Revision = revision(data)
 	return task, nil
 }
 
@@ -265,6 +267,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 type Watcher struct {
 	SyncStatusFile string
 	Published      *Published
+	OnChange       func(prev, next Snapshot)
 	path           string
 	mu             sync.RWMutex
 	current        Snapshot
@@ -329,8 +332,13 @@ func (w *Watcher) Refresh(ctx context.Context) {
 	sum := sha256.Sum256(encoded)
 	fresh.Revision = hex.EncodeToString(sum[:8])
 	w.mu.Lock()
+	prev := w.current
 	w.current = fresh
+	cb := w.OnChange
 	w.mu.Unlock()
+	if cb != nil && prev.Revision != "" && prev.Revision != fresh.Revision {
+		cb(prev, fresh)
+	}
 }
 func (w *Watcher) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)

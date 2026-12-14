@@ -8,13 +8,32 @@ import fcntl
 import json
 from pathlib import Path
 import re
+import secrets
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 STATES = ("inbox", "ready", "active", "done")
 FIELDS = ("id", "title", "area", "system", "owner", "created", "updated")
 SECTIONS = ("Outcome", "Context", "Scope", "Approach", "Completion checks", "Handoff", "Result", "Evidence")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def to_base36(value):
+    if value == 0:
+        return "0"
+    digits = []
+    while value:
+        value, rem = divmod(value, 36)
+        digits.append(BASE36[rem])
+    return "".join(reversed(digits))
+
+
+def generate_task_id():
+    ts = to_base36(int(time.time() * 1000))
+    rs = to_base36(secrets.randbelow(36**6)).rjust(6, "0")
+    return f"tsk-{ts}{rs}"
 
 
 def read_task(path):
@@ -115,7 +134,7 @@ def main():
     sub.add_parser("status", help="Show the queue without changing files")
     sub.add_parser("check", help="Validate task structure and active ownership")
     new = sub.add_parser("new", help="Capture a task in inbox")
-    new.add_argument("id")
+    new.add_argument("id", nargs="?", default="")
     for key in ("title", "area", "system"):
         new.add_argument("--" + key, required=True)
     move = sub.add_parser("move", help="Move a task between states")
@@ -136,23 +155,35 @@ def main():
         if args.command == "check":
             check()
             return
-        if not SLUG.fullmatch(args.id):
-            raise ValueError("Use a lowercase task ID with letters, digits, and hyphens.")
         records = tasks()
-        matches = [(p, m, b) for p, m, b in records if m["id"] == args.id]
         if args.command == "new":
-            if matches:
-                raise ValueError(f"Task already exists: {args.id}")
-            meta = {"id": args.id, "title": args.title, "area": args.area,
+            task_id = args.id
+            if not task_id:
+                existing = {m["id"] for _, m, _ in records}
+                for _ in range(8):
+                    candidate = generate_task_id()
+                    if candidate not in existing:
+                        task_id = candidate
+                        break
+                if not task_id:
+                    raise ValueError("Could not allocate a unique task ID.")
+            if not SLUG.fullmatch(task_id):
+                raise ValueError("Use a lowercase task ID with letters, digits, and hyphens.")
+            if any(m["id"] == task_id for _, m, _ in records):
+                raise ValueError(f"Task already exists: {task_id}")
+            meta = {"id": task_id, "title": args.title, "area": args.area,
                     "system": args.system, "owner": "", "created": date.today().isoformat(),
                     "updated": date.today().isoformat()}
             template = (ROOT / "templates" / "task.md").read_text(encoding="utf-8")
             body = template.split("---\n", 2)[2]
-            path = ROOT / "tasks" / "inbox" / f"{args.id}.md"
+            path = ROOT / "tasks" / "inbox" / f"{task_id}.md"
             validate(path, meta, body)
             write_task(path, meta, body)
             print(path.relative_to(ROOT))
             return
+        if not SLUG.fullmatch(args.id):
+            raise ValueError("Use a lowercase task ID with letters, digits, and hyphens.")
+        matches = [(p, m, b) for p, m, b in records if m["id"] == args.id]
         if len(matches) != 1:
             raise ValueError(f"Expected one task named {args.id}; found {len(matches)}")
         source, meta, body = matches[0]
