@@ -30,7 +30,7 @@
     {{range .Activity.Bars}}<g transform="translate(0 {{.Y}})">
       <title>{{.Title}}</title><text x="0" y="0">{{.Lane}}</text>
       <path d="M160 -5 H960" stroke="var(--line)"/>
-      <rect x="{{.X}}" y="-16" width="{{.Width}}" height="18" rx="3" />
+      <rect x="{{.X}}" y="-16" width="{{.Width}}" height="18" rx="0" />
       <text x="166" y="-2" class="chart-id">{{.ID}}</text>
     </g>{{end}}
     </svg>
