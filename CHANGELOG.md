@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Separate claimable work from all Ready tasks and explain occupied project slots.
+- Add same-project dependencies, optional task metadata, explicit manual waits,
+  owner handoffs and live Attention queues.
+- Validate claims before writing and check the candidate Git tree before publication.
+- Add original pixel landscapes, display lettering and status icons across four themes.
+
 ## 0.2.0
 
 - Require sign-in across all workspace views, JSON snapshots, task APIs,

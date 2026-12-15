@@ -12,6 +12,8 @@ step or separate task database.
 
 ![ProjEngine task board with fictional example projects](docs/task-board.png)
 
+[See the mobile board in Adwaita](docs/mobile-board.png)
+
 ## Start in a minute
 
 You need **Go 1.26+** and **Git**. Run from the repository root:
@@ -212,8 +214,8 @@ Ready for an owner.
 ## Evidence
 ```
 
-Frontmatter deliberately uses **JSON-quoted strings**, a small subset of YAML;
-it is not a general YAML parser. All eight sections are required. The lowercase,
+The seven required fields use **JSON-quoted strings**. Optional lists use
+single-line JSON arrays of strings. The parser accepts this limited syntax. All eight sections are required. The lowercase,
 hyphenated ID must match the filename. Dates use `YYYY-MM-DD`.
 
 From inside your workspace:
@@ -234,6 +236,55 @@ python3 tools/tasks.py check
 The helper validates structure, ownership, and required completion fields. It
 does not create commits or execute work. Review and commit changes normally.
 Moving a done task back to inbox reopens it.
+
+### Dependencies and manual waits
+
+Open **Priority, links and waits** on a task to set optional fields. Existing
+workspaces need no migration. Upgrade older readers and copy the updated
+starter helper into your workspace before adding keys. Preserve any local
+customizations such as your queue lock path.
+
+| Field | Value |
+| --- | --- |
+| `priority` | `low`, `normal`, `high` or `urgent` |
+| `mode` | `plan`, `execute` or `research`. This label grants no authority. |
+| `tags` | A list of unique lowercase slugs |
+| `parent` | A same-project task ID. A parent alone never blocks a claim. |
+| `blocked_by` | A list of same-project task IDs that must be Done before claiming |
+| `unblock_owner`, `unblock_action` | A local account username and the next action, up to 2,000 characters |
+| `blocked_reason`, `blocked_since` | Optional context and start date (`YYYY-MM-DD`) for a manual wait |
+
+**Attention** lists each waiting task once. **For you** uses your account
+username, independent of the label of the person or process holding the claim.
+A missing, disabled or out-of-scope assignee leaves the wait in project
+Attention. Keep account names and wait text appropriate for everyone who can
+read the project's Markdown. Clear a manual wait explicitly before claiming
+or closing. This requires edit access.
+
+If a prerequisite needs the project's only slot, its current owner or an admin
+can choose **Return to Ready**. This releases the claim and keeps the wait.
+With move and edit rights, **Return to Ready with handoff** bundles changes
+into the same save. Reopening a prerequisite flags an already active task
+without moving it or rewriting its file. Clear incoming and outgoing links
+before changing projects. Parent and prerequisite links each reject cycles.
+
+The starter helper accepts comma-separated lists and removes keys when given
+an empty value. For example, in a copy of the fictional workspace, run
+
+```sh
+python3 tools/tasks.py set onboarding-guide --blocked-by search-shortcuts --priority high
+python3 tools/tasks.py move onboarding-guide ready --owner alex
+python3 tools/tasks.py set onboarding-guide --priority ''
+python3 tools/tasks.py check
+```
+
+In published mode the board follows committed tasks. A claim checks both the
+latest published prerequisites and local files while holding the writer locks.
+A stale prerequisite returns HTTP 409 before saving. Automatic saves publish
+only one task. Explicit publication checks the complete pending batch. Both
+validate the candidate tree before committing. Direct Git pushes bypass web
+checks. Run the helper before pushing, and review transitions separately since
+a single checkout cannot establish which task entered Active most recently.
 
 ## Teams, permissions, and editing instructions
 
@@ -392,6 +443,12 @@ make linux                 # Linux amd64 executable without CGO
 npm ci                     # Node 24.15+; browser tests only
 make browser               # uses installed Google Chrome
 ```
+
+The embedded pixel landscape, icons and display type require no additional
+build step. To change the artwork, regenerate the coastal palettes with
+`node scripts/art/landscape.cjs` or the lettering with
+`python3 scripts/art/lettering.py` (requires fontTools). The status icons
+are in `internal/web/assets/marks.svg`.
 
 Set `PLAYWRIGHT_CHROME` to a Chrome/Chromium executable if needed. Tests use
 temporary workspaces and Git repositories. They cover live task changes,
