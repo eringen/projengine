@@ -46,7 +46,7 @@
   </div>
   {{$count:=.FollowCount}}
   {{if not $count}}<p class="follow-hint">Follow a project to see all its tasks, or an assignee to see their work across projects. Only you see this list.</p>{{end}}
-  <details class="follow-manager" data-morph-key="follow-manager" {{if not $count}}open{{end}}>
+  <details class="follow-manager" data-manage-follows data-morph-key="follow-manager" {{if not $count}}open{{end}}>
    <summary>Manage follows <span class="count">{{$count}}</span></summary>
    <label class="follow-search">Find a project or assignee<input type="search" autocomplete="off" data-find-follow></label>
    <div class="follow-choices">

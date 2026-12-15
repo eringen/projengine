@@ -1650,6 +1650,8 @@ test('a friendly project defaults to its intended system and suggests reuse on c
 
 test('project organization previews group and separate choices without touching task files',async({page})=>{
  const cfg=path.join(dir,'projengine.json');
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
  const file=path.join(dir,'tasks','ready','reading-room.md');
  const before=task('reading-room','Open the reading room','','library-events');
  await fs.writeFile(file,before);
@@ -1674,5 +1676,10 @@ test('project organization previews group and separate choices without touching 
   await expect(review.locator('[data-proposal]')).toBeHidden();
   expect(await fs.readFile(file,'utf8')).toBe(before);
   await expect(fs.stat(cfg)).rejects.toMatchObject({code:'ENOENT'});
+  await page.locator('[data-view=following]').click();
+  await expect(page.locator('[data-manage-follows]')).toBeVisible();
+  await page.locator('[data-view=projects]').click();
+  await expect(review).toBeVisible();
+  expect(errors).toEqual([]);
  }finally{await fs.rm(file,{force:true});}
 });

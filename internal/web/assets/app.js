@@ -471,7 +471,7 @@
     const unread = Math.max(0,Number(content.dataset.unread));
     count.textContent = unread;
     count.hidden = !unread;
-    const manager = content.querySelector('.follow-manager');
+    const manager = content.querySelector('[data-manage-follows]');
     if (!manager) {
       manageOpen = false;
       findFollow = '';
@@ -489,7 +489,7 @@
     }
   });
   workspace.addEventListener('toggle', e => {
-    if (e.target.matches('.follow-manager')) manageOpen = e.target.open;
+    if (e.target.matches('[data-manage-follows]')) manageOpen = e.target.open;
   },true);
   workspace.addEventListener('submit', e => {
     const select = e.target.querySelector('[data-project-choice]');
@@ -501,7 +501,7 @@
     const subject = button.dataset.follow;
     const follow = button.getAttribute('aria-pressed') === 'true' ? '0' : '1';
     button.disabled = true;
-    if (button.closest('.follow-manager')) manageOpen = true;
+    if (button.closest('[data-manage-follows]')) manageOpen = true;
     try {
       const {response} = await postForm('/api/follows/',new URLSearchParams({subject,follow}));
       if (!response.ok) throw new Error();
