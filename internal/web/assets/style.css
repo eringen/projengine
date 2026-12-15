@@ -2043,3 +2043,7 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
   .coast .heading-actions { position: static; }
   .coast .heading-copy { max-width: 100%; }
 }
+
+.children,.triage {margin:12px 0;font-size:13px;overflow-wrap:anywhere}
+.children summary,.triage summary {padding:10px 0;cursor:pointer;font-weight:650;color:var(--accent-text)}
+.triage {border-top:1px solid var(--line)}

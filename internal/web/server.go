@@ -52,6 +52,8 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	Rollup                            map[string]*Progress
+	Stale, Unscoped                   []workspace.Task
 	AdminPage                         bool
 	AdminSection                      string
 	User                              auth.User
@@ -244,6 +246,8 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 			active[t.System] = t.ID
 		}
 	}
+	p.progress()
+	now := time.Now()
 	query := strings.ToLower(p.Query)
 	matchingReady, movableReady := 0, 0
 	for _, t := range filtered.Tasks {
@@ -286,6 +290,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 			continue
 		}
 		if p.Attention != "" {
+			p.triage(t, now)
 			if w, ok := waits[t.ID]; !ok || (p.Attention == "mine" && !w.Mine) {
 				continue
 			}

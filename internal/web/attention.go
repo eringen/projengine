@@ -9,10 +9,10 @@ import (
 )
 
 type Wait struct {
-	Pending []workspace.Task
-	Message string
-	Manual  string
-	Mine    bool
+	Pending     []workspace.Task
+	Message     string
+	Manual, Age string
+	Mine        bool
 }
 
 func taskWaits(ctx context.Context, store *auth.Store, tasks []workspace.Task, viewer string) map[string]*Wait {
@@ -48,6 +48,7 @@ func taskWaits(ctx context.Context, store *auth.Store, tasks []workspace.Task, v
 			} else {
 				w.Manual = "Unblock owner unavailable"
 			}
+			w.Age = stoppedSince(t.BlockedSince)
 			w.Manual += " · " + t.UnblockAction
 		}
 		if w.Message != "" || w.Manual != "" {
