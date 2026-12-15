@@ -148,6 +148,7 @@
     applyFeedback();
     syncTree();
     syncPersonal(content);
+    syncFollows(content);
 
     const dialog = workspace.querySelector('.detail-panel');
     if (!modalOpen) {
@@ -330,6 +331,14 @@
 
   function applyFilters(form) {
     const query = new URLSearchParams(new FormData(document.querySelector('#filters')));
+    for (const select of form.ownerDocument.querySelectorAll('#project-filter,#owner-filter')) {
+      const key = select.selectedOptions[0]?.dataset.param;
+      if (key && key !== select.name) {
+        query.delete(select.name);
+        query.set(key, select.value);
+      }
+    }
+    if (query.get('view')==='following' && new URLSearchParams(location.search).get('unread')==='1') query.set('unread','1');
     const options = document.querySelector('#list-tools');
     if (options) for (const [name,value] of new FormData(options)) query.set(name, value);
     if (query.get('updated') !== 'custom') {query.delete('from'); query.delete('to');}
@@ -438,6 +447,64 @@
     if (!response.ok && payload?.nextStep) payload.error += ' ' + payload.nextStep;
     return { response, payload };
   }
+
+  let manageOpen = false;
+  let findFollow = '';
+  function filterSubjects(input) {
+    const choices = workspace.querySelectorAll('.follow-choice');
+    let shown = 0;
+    for (const choice of choices) {
+      choice.hidden = !choice.querySelector('.subject-link').textContent.toLowerCase().includes(input.value.trim().toLowerCase());
+      if (!choice.hidden) shown++;
+    }
+    workspace.querySelector('[data-no-subjects]').hidden = !choices.length || shown > 0;
+  }
+  function syncFollows(content) {
+    const count = document.getElementById('follow-count');
+    const unread = Math.max(0,Number(content.dataset.unread));
+    count.textContent = unread;
+    count.hidden = !unread;
+    const manager = content.querySelector('.follow-manager');
+    if (!manager) {
+      manageOpen = false;
+      findFollow = '';
+      return;
+    }
+    if (manageOpen) manager.open = true;
+    const input = manager.querySelector('[data-find-follow]');
+    input.value = findFollow;
+    filterSubjects(input);
+  }
+  workspace.addEventListener('input', e => {
+    if (e.target.matches('[data-find-follow]')) {
+      findFollow = e.target.value;
+      filterSubjects(e.target);
+    }
+  });
+  workspace.addEventListener('toggle', e => {
+    if (e.target.matches('.follow-manager')) manageOpen = e.target.open;
+  },true);
+  workspace.addEventListener('submit', e => {
+    const select = e.target.querySelector('[data-project-choice]');
+    if (select) select.name = select.selectedOptions[0]?.dataset.param || 'project';
+  });
+  workspace.addEventListener('click', async e => {
+    const button = e.target.closest('[data-follow]');
+    if (!button || button.disabled) return;
+    const subject = button.dataset.follow;
+    const follow = button.getAttribute('aria-pressed') === 'true' ? '0' : '1';
+    button.disabled = true;
+    if (button.closest('.follow-manager')) manageOpen = true;
+    try {
+      const {response} = await postForm('/api/follows/',new URLSearchParams({subject,follow}));
+      if (!response.ok) throw new Error();
+      if (!wsConnected) await refresh(workspace,{force:true});
+    } catch {
+      showFeedback('Could not change this follow. Check your connection and access.',true);
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   function buildProjectField(projects, currentValue, isAdmin, inputId) {
     const allowFree = isAdmin || projects.includes('*');
@@ -1216,7 +1283,7 @@
     const items = [];
     const add = (kind,label,run,id='') => items.push({kind,label,run,id});
     for (const [label,path] of Object.entries({
-      Overview:'/', 'Task board':'/?view=board', 'Task list':'/?view=list', Projects:'/?view=projects',
+      Overview:'/', Following:'/?view=following', 'Task board':'/?view=board', 'Task list':'/?view=list', Projects:'/?view=projects',
       Attention:'/?view=board&attention=all', 'For you':'/?view=board&attention=mine',
       'Ready to start':'/?view=board&claimable=1', Activity:'/?view=activity',Deliverables:'/?view=deliverables',Workflow:'/?view=workflow'
     })) add('View',label,()=>go(path));
@@ -1230,7 +1297,13 @@
     if (document.querySelector('a[href="/?view=keys"]')) add('View','API tokens',()=>go('/?view=keys'));
     add('Help','Keyboard shortcuts',()=>commands(true));
     const tasks = visibleTasks();
-    for (const name of new Set(tasks.map(t => t[2]))) add('Project',name,()=>go('/?view=board&project='+encodeURIComponent(name)));
+    const choices = workspace.querySelectorAll('#project-filter [data-param],#owner-filter [data-param]');
+    for (const item of choices) {
+      const param = item.dataset.param;
+      add(['owner','assignee'].includes(param)?'Assignee':'Project',item.textContent,
+        ()=>go('/?view=board&'+param+'='+encodeURIComponent(item.value)),item.value);
+    }
+    if (!choices.length) for (const name of new Set(tasks.map(t => t[2]))) add('Project',name,()=>go('/?view=board&project='+encodeURIComponent(name)));
     const recent = stored('recent',[]);
     for (const [id,title] of tasks) {
       if (Array.isArray(recent) && recent.includes(id)) add('Recent',title,()=>go('/?view=board&task='+encodeURIComponent(id)),id);

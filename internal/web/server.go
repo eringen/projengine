@@ -26,7 +26,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html login.html workflow.html list.html activity.html deliverables.html keys.html assets/*
+//go:embed templates.html follow.html admin.html login.html workflow.html list.html activity.html deliverables.html keys.html assets/*
 var files embed.FS
 
 type Config struct {
@@ -501,7 +501,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			}
 			return out
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html", "deliverables.html", "keys.html")
+	}).ParseFS(files, "templates.html", "follow.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html", "deliverables.html", "keys.html")
 	if err != nil {
 		return nil, err
 	}
@@ -668,8 +668,15 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			if version != c.FormValue("version") {
 				return c.NoContent(409)
 			}
-			if err := store.MarkOpened(c.Request().Context(), perms.User.ID, id, version); err != nil {
+			changed, err := store.MarkOpened(c.Request().Context(), perms.User.ID, id, version)
+			if err != nil {
 				return c.NoContent(500)
+			}
+			if changed {
+				follows, _ := store.Follows(c.Request().Context(), perms.User.ID, deviceScope(docs, perms.User))
+				if len(follows) > 0 {
+					hub.RevalidateUser(perms.User.ID)
+				}
 			}
 			return c.JSON(200, map[string]bool{"ok": true})
 		}

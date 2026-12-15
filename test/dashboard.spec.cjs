@@ -1543,3 +1543,72 @@ test('mobile list controls stay open through filtering and adapt to desktop',asy
  await expect(tools).toBeVisible();
  await expect(tools.locator('[name=updated]')).toHaveValue('custom');
 });
+
+test('follow projects and people without setup, then group live work across sessions',async({page,browser})=>{
+ const config=path.join(dir,'projengine.json');
+ const files=['stall','stage','other'].map(id=>path.join(dir,'tasks','done','fair-'+id+'.md'));
+ const second=await browser.newPage();
+ const url=base+'/?view=following';
+ try {
+  await fs.writeFile(files[0],task('fair-stall','Book stalls','clerk-1','stalls'));
+  await fs.writeFile(files[1],task('fair-stage','Build stage','river','stage'));
+  await fs.writeFile(files[2],task('fair-other','Bake bread','clerk-2','bread'));
+  await loginAs(page,adminUser,password,base+'/?view=board');
+  const card=page.locator('.task-card[data-task-id=fair-stall]');
+  await card.locator('.project-tag a').click();
+  await expect(page).toHaveURL(/project=stalls/);
+  const button=page.locator('.follow-selection button');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed','true');
+  await page.locator('[data-view=following]').click();
+  await expect(page.locator('.follow-row')).toHaveCount(1);
+  await page.locator('.follow-title').click();
+  const unfollow=page.locator('.detail-meta [data-follow="project:stalls"]');
+  await unfollow.click();
+  await expect(unfollow).toHaveAttribute('aria-pressed','false');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.follow-row')).toHaveCount(0);
+  await fs.writeFile(config,JSON.stringify({version:1,projects:[{id:'fair',name:'Book Fair',systems:['stalls','stage'],aliases:['Festival'],default:'stalls'}],assignees:[{id:'desk',name:'Office',prefixes:['clerk-']}]}));
+  const manager=page.locator('.follow-manager');
+  await expect(manager).toContainText('Book Fair');
+  await loginAs(second,adminUser,password,url);
+  await manager.locator('[data-find-follow]').fill('book');
+  const choice=manager.locator('[data-follow="collection:fair"]');
+  await choice.click();
+  await expect(second.locator('.follow-row')).toHaveCount(2);
+  await manager.locator('[data-find-follow]').fill('office');
+  await manager.locator('[data-follow="assignee:desk"]').click();
+  await expect(second.locator('.follow-row')).toHaveCount(3);
+  await expect(second.locator('[data-task-id="fair-stall"]')).toContainText('Project + assignee');
+  await expect(second.locator('#follow-count')).toHaveText('2');
+  await second.locator('.follow-panel').getByText('Unread',{exact:true}).click();
+  await expect(second.locator('.follow-row')).toHaveCount(2);
+  await page.locator('[data-task-id=fair-stage] .follow-title').click();
+  await expect(second.locator('.follow-row')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.goto(url);
+  await page.locator('#project-filter').selectOption('fair');
+  await expect(page).toHaveURL(/collection=fair/);
+  await page.locator('#owner-filter').selectOption('desk');
+  await expect(page.locator('.follow-row')).toHaveCount(1);
+  await expect(page.locator('h1')).toContainText('Book Fair');
+  await expect(page.locator('h1')).toContainText('Office');
+  await fs.writeFile(files[1],task('fair-stage','Build stage','clerk-3','stage'));
+  await expect(page.locator('.follow-row')).toHaveCount(2);
+  await expect(second.locator('.follow-row')).toHaveCount(2);
+  await page.goto(url);
+  for(const width of [1440,390,320]){
+   await page.setViewportSize({width,height:860});
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+   await page.screenshot({path:'test-results/following-'+width+'.png'});
+  }
+  await page.locator('.follow-manager summary').click();
+  await page.locator('[data-follow="collection:fair"]').click();
+  await expect(page.locator('[data-follow="collection:fair"]')).toHaveAttribute('aria-pressed','false');
+  await page.locator('[data-follow="assignee:desk"]').click();
+  await expect(second.locator('.follow-row')).toHaveCount(0);
+ } finally {
+  await second.close();
+  for(const file of [config,...files]) await fs.rm(file,{force:true});
+ }
+});

@@ -25,11 +25,11 @@
   {{range .Rows}}
   <div class="list-line" data-depth="{{.Depth}}" data-morph-key="row-{{.ID}}" data-task-id="{{.ID}}" style="--indent:{{.Depth}}">
     {{if .Branch}}<button class="tree-toggle" type="button" aria-expanded="true" aria-label="Toggle subtasks of {{.Title}}">▾</button>{{else}}<span></span>{{end}}
-    <a href="{{$.Link "task" .ID}}" sender="dashboard open: {{$.Link "task" .ID}}">
+    <div class="list-cells"><a class="row-open" href="{{$.Link "task" .ID}}" sender="dashboard open: {{$.Link "task" .ID}}">
       <span class="dot {{.State}}" title="{{.State}}"></span>
       <strong>{{if $.Unread .Task}}{{template "unread"}}{{end}}{{.Title}}{{with index $.Rollup .ID}} <small>{{.Done}}/{{len .Children}}</small>{{end}}{{if index $.Waits .ID}} · waiting{{end}}</strong>
-      <span class="project-tag">{{.System}}</span><span>{{if .Owner}}{{.Owner}}{{else}}—{{end}}</span><time>{{.Updated}}</time>
-    </a>
+      </a><span class="project-tag">{{template "subject" ($.ProjectFor .System)}}</span><span>{{if .Owner}}{{template "subject" ($.OwnerFor .Owner)}}{{else}}—{{end}}</span><time>{{.Updated}}</time>
+    </div>
   </div>
   {{end}}
 </details>

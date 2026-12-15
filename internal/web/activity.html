@@ -6,7 +6,7 @@
 </div>
 <form class="tools" action="/">
   <input type="hidden" name="view" value="activity">
-  <label>Project<select name="project"><option value="">All projects</option>{{range .Projects}}<option {{if eq .Name $.System}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Project<select name="project" data-project-choice>{{template "project-options" .}}</select></label>
   {{if $timeline}}
     <input type="hidden" name="tab" value="timeline">
     <label>Period<select name="days"><option value="7">7 days</option><option value="30" {{if eq .Activity.Days 30}}selected{{end}}>30 days</option></select></label>
@@ -43,7 +43,7 @@
     <article class="event">
       <time>{{.At.Format "02 Jan 2006 15:04"}} UTC</time>
       <strong>{{.Actor}}{{with .OnBehalfOf}} for {{.}}{{end}}</strong>
-      <span>{{.Action}}</span><span>{{.Project}}</span>
+      <span>{{.Action}}</span><span>{{if .Project}}{{template "subject" ($.ProjectFor .Project)}}{{end}}</span>
       <div>{{if .Task}}<a class="text-link" href="{{$.Link "task" .Task}}" sender="dashboard open: {{$.Link "task" .Task}}">{{.Task}}</a>{{end}} {{.Detail}}</div>
     </article>
   {{else}}<p class="empty">No activity matches these filters.</p>{{end}}

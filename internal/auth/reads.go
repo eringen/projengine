@@ -2,9 +2,13 @@ package auth
 
 import "context"
 
-func (s *Store) MarkOpened(ctx context.Context, user int64, id, version string) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO task_reads(user_id,task,version) VALUES(?,?,?) ON CONFLICT(user_id,task) DO UPDATE SET version=excluded.version", user, id, version)
-	return err
+func (s *Store) MarkOpened(ctx context.Context, user int64, id, version string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, "INSERT INTO task_reads(user_id,task,version) VALUES(?,?,?) ON CONFLICT(user_id,task) DO UPDATE SET version=excluded.version WHERE task_reads.version != excluded.version", user, id, version)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count > 0, err
 }
 
 func (s *Store) Opened(ctx context.Context, user int64) (map[string]string, error) {

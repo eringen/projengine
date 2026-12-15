@@ -9,7 +9,7 @@
 {{define "shelf"}}
 <form action="/" class="tools">
   <input type="hidden" name="view" value="deliverables">
-  <label>Project<select name="project"><option value="">All projects</option>{{range .Projects}}<option {{if eq .Name $.System}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Project<select name="project" data-project-choice>{{template "project-options" .}}</select></label>
   <label>Task and subtasks<select name="stack"><option value="">All tasks</option>{{range .Snapshot.Tasks}}<option value="{{.ID}}" {{if eq .ID ($.Options.Get "stack")}}selected{{end}}>{{.Title}}</option>{{end}}</select></label>
   <label>Type<select name="kind"><option value="">All types</option>{{range choices "commit pr issue link document record"}}<option {{if eq . ($.Options.Get "kind")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
   <button class="secondary-button">Apply</button>

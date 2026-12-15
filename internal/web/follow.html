@@ -1,0 +1,74 @@
+{{define "follow-button"}}
+<button type="button" class="follow-button" data-follow="{{.Key}}" aria-pressed="{{.Following}}"
+ aria-label="Follow {{.Kind}} {{.Label}}" title="{{if .Following}}Unfollow{{else}}Follow{{end}} {{.Label}}">
+ <span aria-hidden="true">{{if .Following}}★{{else}}☆{{end}}</span> {{if .Following}}Following{{else}}Follow{{end}}
+</button>
+{{end}}
+
+{{define "subject"}}
+<a class="subject-link" href="{{.URL}}" sender="dashboard open: {{.URL}}" draggable="false">{{.Label}}</a>
+{{end}}
+
+{{define "follow-selection"}}
+{{if or .SelectedProject.Key .SelectedOwner.Key}}
+<div class="follow-selection">
+ {{range .SelectedSubjects}}
+ <div class="follow-pair"><span>{{.Label}}</span>{{template "follow-button" .}}</div>
+ {{end}}
+</div>
+{{end}}
+{{end}}
+
+{{define "project-options"}}
+<option value="">All projects</option>
+{{if and .System (eq .SelectedProject.Param "collection")}}<option value="{{.System}}" selected>{{.System}} · exact</option>{{end}}
+{{range .Projects}}
+<option value="{{.Value}}" data-param="{{.Param}}" {{if $.Selected .Subject}}selected{{end}}>{{.Label}}</option>
+{{end}}
+{{end}}
+
+{{define "owner-options"}}
+<option value="">All assignees</option>
+{{if and .Owner (eq .SelectedOwner.Param "assignee")}}<option value="{{.Owner}}" selected>{{.Owner}} · exact</option>{{end}}
+{{range .Owners}}
+<option value="{{.Value}}" data-param="{{.Param}}" {{if $.Selected .Subject}}selected{{end}}>{{.Label}}</option>
+{{end}}
+{{end}}
+
+{{define "following"}}
+<section class="panel follow-panel" data-morph-key="following">
+  <div class="section-heading">
+    <h2>Followed work <span class="count">{{.Shown}}</span></h2>
+    <div class="queue-tabs">
+      <a href="{{.Link "unread" ""}}" sender="dashboard open: {{.Link "unread" ""}}" {{if not .OnlyUnread}}aria-current="page"{{end}}>All</a>
+      <a href="{{.Link "unread" "1"}}" sender="dashboard open: {{.Link "unread" "1"}}" {{if .OnlyUnread}}aria-current="page"{{end}}>Unread</a>
+    </div>
+  </div>
+  {{$count:=.FollowCount}}
+  {{if not $count}}<p class="follow-hint">Follow a project to see all its tasks, or an assignee to see their work across projects. Only you see this list.</p>{{end}}
+  <details class="follow-manager" data-morph-key="follow-manager" {{if not $count}}open{{end}}>
+   <summary>Manage follows <span class="count">{{$count}}</span></summary>
+   <label class="follow-search">Find a project or assignee<input type="search" autocomplete="off" data-find-follow></label>
+   <div class="follow-choices">
+    {{range .Subjects}}
+    <div class="follow-choice" data-morph-key="choice-{{.Key}}">
+      <div><small>{{.Kind}}</small>{{template "subject" .}}</div>
+      {{template "follow-button" .}}
+    </div>
+    {{else}}<p class="empty">No visible projects or assignees yet.</p>{{end}}
+   </div>
+   <p hidden class="empty" data-no-subjects>No matches. Try another name.</p>
+  </details>
+  {{range .Tasks}}
+  <article class="follow-row" data-morph-key="followed-{{.ID}}" data-task-id="{{.ID}}">
+   <div>
+    <a class="follow-title" href="{{$.Link "task" .ID}}" sender="dashboard open: {{$.Link "task" .ID}}">{{if $.Unread .}}{{template "unread"}}{{end}}{{.Title}}</a>
+    <div class="follow-byline">
+     {{template "subject" ($.ProjectFor .System)}} · {{if .Owner}}{{template "subject" ($.OwnerFor .Owner)}}{{else}}Unassigned{{end}}
+    </div>
+   </div>
+   <small>Via {{$.MatchingFollow .}}</small><span class="pill {{.State}}">{{label .State}}</span>
+  </article>
+  {{else}}{{if $count}}<p class="empty">{{if .OnlyUnread}}No unread tasks match.{{else}}No followed tasks match these filters.{{end}}</p>{{end}}{{end}}
+</section>
+{{end}}

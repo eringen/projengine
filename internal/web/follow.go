@@ -237,3 +237,34 @@ func (p Page) matchesNames(t workspace.Task, query string) bool {
 	}
 	return false
 }
+
+func (p Page) Subjects() []Subject {
+	list := make([]Subject, 0, len(p.directory.subjects))
+	for _, s := range p.Projects {
+		list = append(list, s.Subject)
+	}
+	for _, s := range p.Owners {
+		list = append(list, s.Subject)
+	}
+	return list
+}
+func (p Page) SelectedSubjects() []Subject {
+	var list []Subject
+	for _, s := range []Subject{p.SelectedProject(), p.SelectedOwner()} {
+		if s.Key != "" {
+			list = append(list, s)
+		}
+	}
+	return list
+}
+func (p Page) Selected(s Subject) bool {
+	switch s.Param {
+	case "project":
+		return p.System == s.Value && p.Collection == ""
+	case "collection":
+		return p.Collection == s.Value
+	case "assignee":
+		return p.Assignee == s.Value
+	}
+	return p.Owner == s.Value && p.Assignee == ""
+}
