@@ -1193,3 +1193,40 @@ test('all four themes meet contrast targets and fit desktop and 390px mobile vie
  }
  console.log('THEME_CONTRAST_SUMMARY',JSON.stringify(summary));
 });
+
+test('Ready to start keeps search and task selection through history, reload and live claims',async({page})=>{
+ const file=(state,id)=>path.join(dir,'tasks',state,id+'.md');
+ const row=page.locator('.queue-row[data-task-id="queue-item"]');
+ await fs.writeFile(file('ready','queue-item'),task('queue-item','Check eligibility','','queue-demo'));
+ try {
+  await loginAs(page);
+  await page.locator('.stat').filter({hasText:'Ready to start'}).click();
+  await expect(row).toBeVisible();
+  await page.getByRole('searchbox').fill('eligibility');
+  await expect(page).toHaveURL(/q=eligibility/);
+  await expect(page).toHaveURL(/claimable=1/);
+  await row.locator('a').click();
+  await expect(page.locator('#detail-title')).toHaveText('Check eligibility');
+  await page.reload();
+  await expect(page.locator('#detail-title')).toHaveText('Check eligibility');
+  await page.goBack();
+  await expect(page.locator('#detail-title')).toHaveCount(0);
+  await fs.writeFile(file('active','queue-other'),task('queue-other','Hidden by search','alex','queue-demo'));
+  await expect(row).toHaveCount(0);
+  await page.getByText('All Ready ↗').click();
+  await expect(page).toHaveURL(/state=ready/);
+  await expect(page.locator('[data-task-id="queue-item"] .task-hint')).toContainText('queue-other');
+  await page.locator('#state-filter').selectOption('claimable');
+  await expect(page).toHaveURL(/claimable=1/);
+  await fs.unlink(file('active','queue-other'));
+  await expect(row).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await row.getByRole('button').click();
+  await expect(row).toHaveCount(0);
+  expect(await fs.readFile(file('active','queue-item'),'utf8')).toContain('owner: "admin"');
+ } finally {
+  for(const [state,id] of [['ready','queue-item'],['active','queue-item'],['active','queue-other']])
+   await fs.rm(file(state,id),{force:true});
+ }
+});

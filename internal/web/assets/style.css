@@ -1832,3 +1832,29 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Compact task queues */
+.queue-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.queue-row > a {
+  display: grid;
+  grid-template-columns: minmax(100px, 24%) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.queue-row > a:hover strong { color: var(--accent-text); }
+.queue-row > a .project-tag { max-width: 100%; }
+.queue-row > button { flex-shrink: 0; }
+.task-hint { color: var(--accent-text); font-size: 12px; margin: 8px 0; overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .queue-row > a { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

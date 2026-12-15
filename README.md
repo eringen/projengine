@@ -60,6 +60,10 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   `tsk-...` IDs), structured Markdown editing, and drag-and-drop plus
   keyboard/mobile card moves validated against the same workflow rules as the
   CLI helper.
+- **Ready to start** (`/?view=board&claimable=1`) lists tasks you can claim
+  in one click. It checks move access, writable storage and the project's
+  active claim before applying filters. **All Ready** (`?view=board&state=ready`)
+  also shows unavailable tasks and the reason each must wait.
 - **Instant WebSocket updates:** TalkDOM WebSockets and keyed DOM morphs update
   the writer immediately after a confirmed save and notify authorized viewers
   without idle browser polling, while keeping open dialogs, filters, drags, and

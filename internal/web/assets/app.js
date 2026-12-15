@@ -286,6 +286,11 @@
   function applyFilters(form) {
     const query = new URLSearchParams(new FormData(form));
     for (const [key, value] of Array.from(query)) if (!value) query.delete(key);
+    if (query.get('state') === 'claimable') {
+      query.delete('state');
+      query.set('view', 'board');
+      query.set('claimable', '1');
+    }
     const qs = query.toString();
     history.replaceState({}, '', qs ? '/?' + qs : '/');
     refresh(workspace, { force: true }).catch(() => {});
