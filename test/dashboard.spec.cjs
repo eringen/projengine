@@ -1478,3 +1478,32 @@ test('16-bit pixel assets, geometry, reduced motion, and compact views stay unif
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route).toBe(true);
  }
 });
+
+test('narrow boards fit, keep the stage filter and put matching cards first',async({page})=>{
+ await loginAs(page,adminUser,password,base+'/?view=board&project=demo&state=ready');
+ const title='demo · Task board · Ready';
+ const queues=page.getByRole('group',{name:'Work queues'});
+ await queues.getByText('List',{exact:true}).click();
+ await expect(page.locator('.list-panel')).toBeVisible();
+ await expect(page.locator('nav [data-view=board]')).toHaveAttribute('aria-current','page');
+ await queues.getByText('Board',{exact:true}).click();
+ await expect(page.locator('.coast h1')).toHaveAttribute('data-heading',title);
+ for (const width of [320,360,390,520,820,1024]){
+  await page.setViewportSize({width,height:844});
+  const layout=await page.evaluate(()=>{
+   const top=selector=>document.querySelector(selector).getBoundingClientRect().top;
+   return {
+    width:document.documentElement.scrollWidth,
+    statsFit:[...document.querySelectorAll('.stat')].every(stat=>stat.scrollWidth<=stat.clientWidth),
+    stageFirst:top('[data-column-state=ready]')<=top('[data-column-state=inbox]'),
+    navSize:parseFloat(getComputedStyle(document.querySelector('.sidebar nav a')).fontSize),
+    bar:document.querySelector('.topbar').offsetHeight,
+   };
+  });
+  expect(layout.width).toBeLessThanOrEqual(width);
+  expect(layout.statsFit).toBe(true);
+  expect(layout.stageFirst).toBe(true);
+  expect(layout.navSize).toBeGreaterThan(0);
+  expect(layout.bar).toBeLessThan(110);
+ }
+});

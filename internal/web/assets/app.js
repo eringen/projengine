@@ -120,8 +120,9 @@
       handleAuthExpired();
       return;
     }
+    const section = content.dataset.view === 'list' ? 'board' : content.dataset.view;
     document.querySelectorAll('[data-view][href]').forEach(link => {
-      const active = link.dataset.view === content.dataset.view;
+      const active = link.dataset.view === section;
       link.classList.toggle('selected', active);
       if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
     });

@@ -1823,6 +1823,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .stat small { font-size: 8px; }
   .source-stamp { display: none; }
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .board .column.selected-stage { order: -1; }
   .filters { flex-wrap: wrap; }
   .filters .search { flex-basis: 100%; }
   .filters select { flex: 1; max-width: none; }
@@ -1841,9 +1842,18 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .brand { padding: 0; justify-content: center; }
   .brand > span:last-child, .workspace-label, .nav-label, .sidebar-foot { display: none; }
   .brand-icon { width: 38px; height: 40px; }
-  .sidebar nav { margin-top: 26px; gap: 10px; }
-  .sidebar nav a { font-size: 0; justify-content: center; gap: 0; padding: 12px; }
-  .sidebar nav a span { font-size: 21px; }
+  .sidebar nav { margin: 16px -7px 0; gap: 4px; }
+  .sidebar nav a {
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    font-size: 9px;
+    line-height: 1.25;
+    gap: 5px;
+    padding: 8px 0;
+    min-height: 48px;
+    overflow-wrap: anywhere;
+  }
   .sidebar nav a .nav-icon { width: 16px; height: 16px; }
   .main-shell { margin-left: 66px; width: calc(100% - 66px); }
   .topbar { min-height: 64px; padding: 10px 20px; }
@@ -1852,7 +1862,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .right-column { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
   .page-heading { margin-bottom: 23px; }
   h1 { font-size: 27px; }
-  .stats { grid-template-columns: 1fr 1fr; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-grid { gap: 12px; }
   .activity-layout { grid-template-columns: 1fr; }
   .footer { flex-direction: column; }
@@ -1907,7 +1917,11 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .stat > div { font-size: 29px; gap: 6px; }
   .stat small { font-size: 7px; }
   .filters { gap: 6px; }
-  .filters select { min-width: 0; width: 30%; font-size: 9px; padding-right: 10px; }
+  .filters select { min-width: 0; font-size: 11px; padding: 9px 5px; }
+  .filters #project-filter { flex-basis: 100%; }
+  .filters #owner-filter, .filters #state-filter { flex: 1 1 0; order: 2; }
+  .filters:has(.clear-filter) #project-filter { flex-basis: calc(100% - 46px); }
+  .filters .clear-filter { order: 1; width: 38px; padding: 9px 0; text-align: center; }
   .board, .right-column, .project-grid { grid-template-columns: 1fr; }
   .task-card { padding: 16px; }
   .section-heading .muted { display: none; }
@@ -2279,7 +2293,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .stat { padding: 12px 10px; }
   .stat::after { width: 24px; height: 24px; border-width: 2px; top: auto; right: 8px; bottom: 11px; }
   .stat > div { font-size: 21px; min-height: 24px; gap: 6px; padding-right: 32px; }
-  .stat small { font-size: 9px; }
+  .stat small { font-size: 9px; overflow-wrap:anywhere; }
   .stat > span { font-size: 10px; letter-spacing: 0; }
   .coast h1 { font-size: 21px; }
 }
@@ -2293,7 +2307,16 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .workspace-content { padding-top: 14px; }
 }
 @media (max-width: 520px) {
-  .queue-tabs { gap: 2px; row-gap: 4px; }
+  .queue-tabs { gap: 4px; }
+  .queue-tabs[aria-label="Work queues"] { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .queue-tabs[aria-label="Work queues"] a { grid-column: span 2; justify-content: center; min-height: 32px; font-size: 11px; }
+  .queue-tabs[aria-label="Work queues"] a:nth-child(n+4) { grid-column: span 3; }
+  .stat { padding: 8px; }
+  .stat > div { margin-top: 4px; min-height: 21px; padding-right: 22px; }
+  .stat::after { bottom: 8px; }
+  .stat small, .stat .project-suffix { display: none; }
+  .stats { margin-bottom: 12px; }
+  .workspace-content .filters { margin-bottom: 12px; }
   .queue-tabs a { padding: 4px 5px; gap: 3px; font-size: 10px; min-height: 28px; }
   .queue-tabs a span { padding: 0 4px; font-size: 9px; }
 }
@@ -2362,9 +2385,20 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .list-line a{font-size:12px}
 }
 
+/* Reserve room for actions before truncating a long project breadcrumb. */
+.topbar-right { flex-shrink: 0; max-width: 100%; }
+@media (min-width: 521px) and (max-width: 960px) {
+  .app-shell .topbar { flex-wrap: wrap; gap: 6px; padding-block: 8px; }
+  .app-shell .topbar > span:first-child { flex-basis:100%; }
+  .app-shell .topbar-right { width:100%; gap:8px; }
+  .app-shell .theme-picker { margin-right:auto; }
+}
+@media (min-width: 961px) {
+  .app-shell .topbar > span:first-child { flex:1; }
+}
 .topbar > span:first-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
 .coast .project-name{color:var(--accent-text)}
-.coast .view-name{font-size:.78em}
+.coast .view-name{font-size:.78em;display:inline-block;max-width:100%}
 .page-heading .filter-summary{display:block;margin-top:8px;color:var(--text-secondary);text-shadow:none;text-transform:none;font:500 13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
 @media(min-width:701px){
   .coast .heading-copy{max-width:50%}
