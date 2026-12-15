@@ -513,6 +513,65 @@
     }
   });
 
+  // Project directory proposals stay local until reviewed in Git.
+  function clearProposal(form) {
+    form.querySelector('[data-review-status]').textContent = '';
+    form.querySelector('[data-proposal]').hidden = true;
+    delete form.preview;
+  }
+  for (const type of ['input','reset']) workspace.addEventListener(type,event=>{
+    const form = event.target.closest('form[data-directory]');
+    if (form) clearProposal(form);
+  });
+  workspace.addEventListener('submit',event=>{
+    const form = event.target;
+    if (!form.matches('[data-directory]')) return;
+    event.preventDefault();
+    clearProposal(form);
+    const message = form.querySelector('[data-review-status]');
+    const selected = Array.from(form.querySelectorAll('input[name=system]:checked'));
+    const systems = selected.map(el=>el.value);
+    const total = selected.reduce((sum,el)=>sum+Number(el.dataset.total),0);
+    const doc = JSON.parse(form.dataset.directory);
+    const groups = doc.projects ||= [];
+    const target = groups.find(g=>g.id===form.elements.target.value);
+    const separate = event.submitter?.value==='separate';
+    const name = form.elements.label.value.trim();
+    if (!systems.length) {
+      message.textContent = 'Select at least one system to preview.';
+      return;
+    }
+    if (systems.some(id=>groups.some(g=>g.id===id || g.systems.includes(id)) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id))) {
+      message.textContent = 'A system has a conflicting ID. Review the directory in Git.';
+      return;
+    }
+    if (separate) {
+      for (const id of systems) groups.push({id,name:id,systems:[id]});
+    } else if (target) {
+      target.systems.push(...systems);
+    } else {
+      if (!name || new TextEncoder().encode(name).length>160) {
+        message.textContent = 'Choose an existing group or enter a short display name.';
+        return;
+      }
+      if (groups.some(g=>g.name.toLowerCase()===name.toLowerCase())) {
+        message.textContent = 'That name exists. Choose the existing group above.';
+        return;
+      }
+      groups.push({id:systems[0],name,systems});
+    }
+    form.preview = JSON.stringify(doc,null,2)+'\n';
+    message.textContent = (separate?'Keep separate':(target?.name||name))+' · '+systems.join(', ')+' · '+total+' selected tasks';
+    form.querySelector('[data-proposal]').hidden = false;
+  });
+  workspace.addEventListener('click',event=>{
+    const form = event.target.closest('[data-download-directory]')?.form;
+    if (!form?.preview) return;
+    const url = URL.createObjectURL(new Blob([form.preview],{type:'application/json'}));
+    el('a',{href:url,download:'projengine.json'}).click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+
   function editorChoices() {
     return JSON.parse(workspace.querySelector('.workspace-content').dataset.editor);
   }

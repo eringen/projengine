@@ -338,3 +338,21 @@ func resolveSystem(s workspace.Snapshot, perms auth.Permissions, value string, c
 	}
 	return value, nil // Explicit IDs still go through the normal write authorizer.
 }
+
+// DirectoryJSON is used only to draft a reviewed file in the administrator's
+// browser. It never grants a web endpoint write access to workspace policy.
+func (p Page) DirectoryJSON() string {
+	if !p.User.IsAdmin {
+		return ""
+	}
+	if p.Snapshot.Directory == nil {
+		for _, warning := range p.Snapshot.Warnings {
+			if strings.Contains(warning, "projengine.json") {
+				return ""
+			}
+		}
+		return `{"version":1}`
+	}
+	data, _ := json.Marshal(p.Snapshot.Directory)
+	return string(data)
+}

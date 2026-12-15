@@ -13,7 +13,7 @@
 {{if or .SelectedProject.Key .SelectedOwner.Key}}
 <div class="follow-selection">
  {{range .SelectedSubjects}}
- <div class="follow-pair"><span>{{.Label}}</span>{{template "follow-button" .}}</div>
+ <div class="follow-pair">{{if $.Selected .}}<span>{{.Label}}</span>{{else}}<a class="subject-link" href="{{.URL}}" sender="dashboard open: {{.URL}}">All {{.Label}} ↗</a>{{end}}{{template "follow-button" .}}</div>
  {{end}}
 </div>
 {{end}}
@@ -71,4 +71,36 @@
   </article>
   {{else}}{{if $count}}<p class="empty">{{if .OnlyUnread}}No unread tasks match.{{else}}No followed tasks match these filters.{{end}}</p>{{end}}{{end}}
 </section>
+{{end}}
+
+{{define "directory-review"}}
+{{if .User.IsAdmin}}
+{{with .DirectoryJSON}}
+<details class="follow-manager directory-review" data-morph-key="directory-review">
+  <summary>Organize projects · Preview changes</summary>
+  <p class="follow-hint">Select related systems to group under one name. Mark independent work as separate, or skip it for later. Permissions and claims stay with each system.</p>
+  <form data-directory="{{.}}">
+    <div class="review-options">
+      {{range $.Projects}}{{if eq .Param "project"}}
+       <label><input type="checkbox" name="system" value="{{.Value}}" data-total="{{.Total}}"> {{.Label}} <span class="count">{{.Total}}</span></label>
+      {{end}}{{end}}
+    </div>
+    <div class="tools">
+     <label>Group under<select name="target"><option value="">New group</option>
+      {{with $.Snapshot.Directory}}{{range .Projects}}<option value="{{.ID}}">{{.Name}} · {{.ID}}</option>{{end}}{{end}}
+     </select></label>
+     <label>New group name<input name="label" maxlength="80" placeholder="Display name"></label>
+     <button type="submit" value="group" class="secondary-button">Group</button>
+     <button type="submit" value="separate" class="secondary-button">Keep separate</button>
+     <button type="reset" class="secondary-button">Skip</button>
+    </div>
+    <p class="follow-hint" data-review-status role="status"></p>
+    <div data-proposal hidden>
+      <p class="follow-hint">Preview only. Review this file against the latest workspace version, then commit it as projengine.json in the workspace root. Revert that commit to undo.</p>
+      <button type="button" data-download-directory class="primary-button">Download projengine.json</button>
+    </div>
+  </form>
+</details>
+{{end}}
+{{end}}
 {{end}}

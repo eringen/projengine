@@ -2506,3 +2506,10 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .project-control .text-link { cursor: pointer; display: block; text-align: left; padding: 4px 0; border: 0; background: transparent; overflow-wrap: anywhere; }
 .project-advice { display: block; color: var(--text-secondary); font: 11px/1.4 var(--console); overflow-wrap: anywhere; margin-top: 4px; }
 .project-advice:empty { display: none; }
+.directory-review { margin-bottom: 22px; }
+.directory-review .follow-hint { margin-top: 12px; overflow-wrap: anywhere; }
+.directory-review .follow-hint:empty { display: none; }
+.review-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr)); gap: 6px 12px; margin: 12px 0 16px; }
+.review-options label { display: flex; gap: 7px; align-items: center; padding: 7px; cursor: pointer; font: 12px/1.4 var(--console); overflow-wrap: anywhere; }
+.review-options label:has(:checked) { background: var(--accent-soft-bg); }
+.review-options input { accent-color: var(--accent); }
