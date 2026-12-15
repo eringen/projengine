@@ -26,7 +26,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html login.html workflow.html list.html activity.html assets/*
+//go:embed templates.html admin.html login.html workflow.html list.html activity.html deliverables.html assets/*
 var files embed.FS
 
 type Config struct {
@@ -53,6 +53,7 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	Artifacts, Outputs                []Artifact
 	Activity                          Activity
 	DeviceScope                       string
 	Opened                            map[string]string
@@ -232,7 +233,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 	}
 	switch p.View {
-	case "board", "list", "projects", "activity", "workflow":
+	case "board", "list", "deliverables", "projects", "activity", "workflow":
 	default:
 		p.View = "overview"
 	}
@@ -445,7 +446,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			}
 			return out
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html")
+	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html", "deliverables.html")
 	if err != nil {
 		return nil, err
 	}
@@ -537,6 +538,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 				if err := activity(c, w, store, &p, false); err != nil {
 					return err
 				}
+			}
+			if p.View == "deliverables" || p.Detail != nil {
+				p.shelf(c.Request().Context(), docs)
 			}
 			p.CSRF = pubengine.CsrfToken(c)
 			var b bytes.Buffer

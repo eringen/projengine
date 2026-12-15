@@ -123,7 +123,7 @@
     });
     const bc = document.querySelector('#breadcrumb');
     if (bc) {
-      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
+      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', deliverables: 'Deliverables', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
     }
     if (!authExpired) {
       const online = content.dataset.available === 'true';
@@ -1125,7 +1125,7 @@
     for (const [label,path] of Object.entries({
       Overview:'/', 'Task board':'/?view=board', 'Task list':'/?view=list', Projects:'/?view=projects',
       Attention:'/?view=board&attention=all', 'For you':'/?view=board&attention=mine',
-      'Ready to start':'/?view=board&claimable=1', Activity:'/?view=activity',Workflow:'/?view=workflow'
+      'Ready to start':'/?view=board&claimable=1', Activity:'/?view=activity',Deliverables:'/?view=deliverables',Workflow:'/?view=workflow'
     })) add('View',label,()=>go(path));
     if (document.querySelector('[data-open-create]')) add('Action','New task',openCreateModal);
     add('Action','Switch theme',()=>{

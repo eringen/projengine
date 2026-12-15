@@ -23,7 +23,7 @@ type ListRow struct {
 
 func viewOptions(q url.Values) url.Values {
 	v := url.Values{}
-	for _, k := range strings.Fields("sort dir group updated from to mode tag blocked tab actor action lane days page") {
+	for _, k := range strings.Fields("sort dir group updated from to mode tag blocked tab actor action lane days page kind stack") {
 		if s := q.Get(k); s != "" {
 			v.Set(k, s)
 		}
