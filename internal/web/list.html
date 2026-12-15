@@ -26,7 +26,7 @@
     {{if .Branch}}<button class="tree-toggle" type="button" aria-expanded="true" aria-label="Toggle subtasks of {{.Title}}">▾</button>{{else}}<span></span>{{end}}
     <a href="{{$.Link "task" .ID}}" sender="dashboard open: {{$.Link "task" .ID}}">
       <span class="dot {{.State}}" title="{{.State}}"></span>
-      <strong>{{.Title}}{{with index $.Rollup .ID}} <small>{{.Done}}/{{len .Children}}</small>{{end}}{{if index $.Waits .ID}} · waiting{{end}}</strong>
+      <strong>{{if $.Unread .Task}}{{template "unread"}}{{end}}{{.Title}}{{with index $.Rollup .ID}} <small>{{.Done}}/{{len .Children}}</small>{{end}}{{if index $.Waits .ID}} · waiting{{end}}</strong>
       <span class="project-tag">{{.System}}</span><span>{{if .Owner}}{{.Owner}}{{else}}—{{end}}</span><time>{{.Updated}}</time>
     </a>
   </div>

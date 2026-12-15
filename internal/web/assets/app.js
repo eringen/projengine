@@ -95,6 +95,7 @@
   function handleAuthExpired() {
     if (authExpired) return;
     authExpired = true;
+    cleanStorage(true);
     wsConnected = false;
     stopFallbackPolling();
     if (connectWatchdog) {
@@ -140,6 +141,7 @@
     }
     applyFeedback();
     syncTree();
+    syncPersonal(content);
 
     const dialog = workspace.querySelector('.detail-panel');
     if (!modalOpen) {
@@ -500,7 +502,8 @@
     const content = workspace.querySelector('.workspace-content');
     const isAdmin = content && content.dataset.isAdmin === 'true';
     const projects = (content?.dataset.editableProjects || '').split(',').filter(Boolean);
-    const urlProject = new URLSearchParams(location.search).get('project') || '';
+    const defaults = stored('defaults',{});
+    const urlProject = new URLSearchParams(location.search).get('project') || defaults.system || '';
     const defaultProject = (urlProject && (isAdmin || projects.includes('*') || projects.includes(urlProject)))
       ? urlProject : (projects.find(p => p !== '*') || '');
 
@@ -511,7 +514,7 @@
 
     const statusBox = el('div', { className: 'save-status', role: 'status', 'aria-live': 'polite' });
     const titleInput = el('input', { id: 'create-task-title', name: 'title', type: 'text', required: true, placeholder: 'Short imperative title' });
-    const { field: areaField } = buildAreaField('code', 'create-task-area');
+    const { field: areaField } = buildAreaField(defaults.area || 'code', 'create-task-area');
     const projectField = buildProjectField(projects, defaultProject, isAdmin, 'create-task-system');
 
     const sectionFields = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks'].map(name => {
@@ -537,7 +540,7 @@
       el('div', { className: 'task-modal-actions' }, [cancelBtn, submitBtn]),
     ]);
 
-    form.addEventListener('input', () => { modalDirty = true; });
+    const saved = enableDrafts(form,'new',projects,isAdmin || projects.includes('*'));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       submitBtn.disabled = true;
@@ -554,6 +557,7 @@
           submitBtn.disabled = false;
           return;
         }
+        saved();
         closeTaskModal();
         showSaveResult(payload, 'Created task ' + payload.id + ' in inbox.');
         refresh(workspace, { force: true }).catch(() => {});
@@ -704,7 +708,7 @@
     if (options.targetState && options.targetState !== data.state) {
       modalDirty = true;
     }
-    form.addEventListener('input', () => { modalDirty = true; });
+    const saved = enableDrafts(form,[task.id,data.state,data.revision,options.targetState || 'edit'].join(':'),projects,data.isAdmin || projects.includes('*'));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       submitBtn.disabled = true;
@@ -749,6 +753,7 @@
           submitBtn.disabled = false;
           return;
         }
+        saved();
         closeTaskModal();
         showSaveResult(payload, 'Saved task ' + payload.id + '.');
         refresh(workspace, { force: true }).catch(() => {});
@@ -984,6 +989,98 @@
       }
     }
   });
+
+  const scope = 'projengine:' + document.body.dataset.profile + ':';
+  function stored(name, fallback) {
+    try {return JSON.parse(localStorage.getItem(scope+name)) ?? fallback;} catch {return fallback;}
+  }
+  function remember(name, value) {
+    try {
+      if (value == null) localStorage.removeItem(scope+name);
+      else localStorage.setItem(scope+name,JSON.stringify(value));
+      return true;
+    } catch {return false;}
+  }
+  function cleanStorage(all=false) {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(scope)) continue;
+        const name = key.slice(scope.length);
+        if (all || (name.startsWith('draft:') && !(stored(name,{ }).expires > Date.now()))) remember(name,null);
+      }
+    } catch {}
+  }
+  cleanStorage();
+  document.addEventListener('submit',event=>{
+    if (event.target.matches('[action="/logout/"]')) cleanStorage(true);
+  });
+  let opened = '';
+  function syncPersonal(content) {
+    document.querySelector('#waiting-count').textContent=content.dataset.waiting;
+    const tasks = new Map(visibleTasks().map(([id,title])=>[id,title]));
+    const detail = workspace.querySelector('.detail-panel');
+    const id = detail?.dataset.taskId;
+    let recent = stored('recent',[]);
+    recent = Array.isArray(recent) ? recent.filter(item=>tasks.has(item)) : [];
+    if (id) {
+      recent = [id,...recent.filter(item=>item!==id)].slice(0,5);
+      const version = detail.dataset.taskState+':'+detail.dataset.taskRevision;
+      if (opened !== id+version) {
+        opened = id+version;
+        postForm('/api/opened/', new URLSearchParams({id,version})).then(({response})=>{
+          if (!response.ok) opened='';
+        }).catch(()=>{opened='';});
+      }
+      workspace.querySelectorAll('[data-task-id="'+CSS.escape(id)+'"] .unread').forEach(dot=>dot.remove());
+    } else opened='';
+    const box = document.querySelector('#recent-tasks');
+    box.replaceChildren();
+    if (recent.length) box.append(el('p',{className:'nav-label',text:'RECENT'}));
+    for (const item of recent) {
+      const path='/?view=board&task='+encodeURIComponent(item);
+      box.append(el('a',{href:path,text:tasks.get(item),onClick:e=>{
+        if (!e.metaKey && !e.ctrlKey) {e.preventDefault();go(path);}
+      }}));
+    }
+    remember('recent',recent);
+  }
+
+  function enableDrafts(form, base, projects, allowAny) {
+    const key='draft:'+base;
+    const trusted=el('input',{type:'checkbox',checked:stored('trusted',false),'data-recover':'true'});
+    const label=el('label',{className:'draft-option'},[trusted,'Recover drafts on this device for 24 hours']);
+    form.prepend(label);
+    const fields=Array.from(form.elements).filter(f=>f.name && !f.disabled && f.type!=='hidden');
+    function persist(){
+      if (!trusted.checked || authExpired) return;
+      const values=Object.fromEntries(fields.map(f=>[f.name,f.value]));
+      if (!remember(key,{values,expires:Date.now()+86400000})) {
+        trusted.checked=false;
+        label.append(' · Storage unavailable');
+      }
+    }
+    trusted.addEventListener('change',()=>{
+      remember('trusted',trusted.checked);
+      if (trusted.checked) persist();
+      else {
+        try {
+          for (const k of Object.keys(localStorage)) if (k.startsWith(scope+'draft:')) localStorage.removeItem(k);
+        } catch {}
+      }
+    });
+    const draft=stored(key,null);
+    if (trusted.checked && draft?.expires>Date.now() && draft.values && (allowAny || projects.includes(draft.values.system))) {
+      for (const f of fields) if (typeof draft.values[f.name]==='string') f.value=draft.values[f.name];
+      label.append(' · Draft restored');
+      modalDirty=true;
+    } else remember(key,null);
+    form.addEventListener('input',event=>{if (event.target!==trusted) {modalDirty=true;persist();}});
+    form.addEventListener('change',persist);
+    return () => {
+      remember(key,null);
+      remember('defaults',{system:form.elements.system.value,area:form.elements.area.value});
+    };
+  }
 
   function rank(value, query) {
     const text = value.toLowerCase();

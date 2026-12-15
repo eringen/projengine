@@ -134,3 +134,7 @@ func (p Page) TaskIndex() string {
 	data, _ := json.Marshal(rows)
 	return string(data)
 }
+
+func (p Page) Unread(t workspace.Task) bool {
+	return p.Opened != nil && p.Opened[t.ID] != t.State+":"+t.Revision
+}

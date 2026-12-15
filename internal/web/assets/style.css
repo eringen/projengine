@@ -2074,3 +2074,11 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
 .command-list button:hover,.command-list button.chosen{background:var(--surface-elevated);box-shadow:inset 3px 0 var(--accent-text)}
 .command-list small,.commands kbd{display:inline-block;color:var(--accent-text);min-width:68px;font-weight:bold}
 .commands kbd{min-width:110px}
+
+.unread{display:inline-block;width:7px;height:7px;background:var(--accent-text);border-radius:50%;margin-right:6px;vertical-align:middle}
+.shortcuts{padding:12px;font-size:13px;max-width:100%;min-width:0}
+.shortcuts a{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-secondary);padding:6px 0}
+.shortcuts a:hover,.shortcuts b{color:var(--accent-text)}
+.task-modal-form .draft-option{display:flex;align-items:center;gap:6px;font-size:12px}
+.task-modal-form .draft-option input{height:16px;width:16px}
+@media(max-width:1050px){.shortcuts{display:none}}

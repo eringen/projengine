@@ -1304,3 +1304,65 @@ test('release with handoff, shared attention and manual wait clearing',async({pa
   for (const state of ['inbox','ready','active','done']) for (const id of ['guide','lookup']) await fs.rm(file(state,id),{force:true});
  }
 });
+
+test('keyboard, list trees, unread tasks and trusted draft recovery across themes',async({page})=>{
+ test.setTimeout(90000);
+ const child=path.join(dir,'tasks','ready','leaf.md');
+ await fs.writeFile(child,task('leaf','Child draft','','demo').replace('area:','parent: "live"\npriority: "urgent"\narea:'));
+ try {
+  await loginAs(page,adminUser,password,base+'/?view=board');
+  await expect(page.locator('[data-task-id="leaf"] .unread')).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(page.locator('#filters [name=q]')).toBeFocused();
+  await page.keyboard.type('c?');
+  await expect(page.locator('dialog,.task-modal')).toHaveCount(0);
+  await page.locator('[name=q]').fill('');
+  await page.locator('h1').click();
+  await page.keyboard.press('?');
+  await expect(page.locator('.commands')).toContainText('Keyboard shortcuts');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await page.locator('.commands input').fill('chdr');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.detail-panel')).toHaveAttribute('data-task-id','leaf');
+  await expect(page.locator('#recent-tasks')).toContainText('Child draft');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.detail-panel')).toHaveCount(0);
+  await page.keyboard.press('Meta+k');
+  await page.locator('.commands input').fill('task list');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('h1')).toHaveText('Task list');
+  for (const [key,value] of Object.entries({group:'parent',sort:'priority',dir:'asc',updated:'custom'})) {
+   await page.locator('#list-tools [name='+key+']').selectOption(value);
+   await expect(page).toHaveURL(new RegExp(key+'='+value));
+  }
+  await page.locator('#list-tools [name=from]').fill('2026-12-01');
+  await expect(page).toHaveURL(/from=2026-12-01/);
+  await page.reload();
+  await expect(page.locator('#list-tools [name=group]')).toHaveValue('parent');
+  const row=page.locator('.list-line[data-task-id="leaf"]');
+  await expect(row).toBeVisible();
+  await expect(row.locator('.unread')).toHaveCount(0);
+  await page.locator('[data-task-id="live"] .tree-toggle').click();
+  await expect(row).toBeHidden();
+  await page.locator('[data-task-id="live"] .tree-toggle').click();
+  await expect(row).toBeVisible();
+  await page.keyboard.press('c');
+  await page.locator('[data-recover]').check();
+  await page.locator('#create-task-title').fill('Recovered from reload');
+  page.once('dialog',d=>d.accept());
+  await page.reload();
+  await page.keyboard.press('c');
+  await expect(page.locator('#create-task-title')).toHaveValue('Recovered from reload');
+  await page.locator('[data-recover]').uncheck();
+  await page.keyboard.press('Escape');
+  for (const width of [1440,390]) {
+   await page.setViewportSize({width,height:900});
+   for (const theme of ['default','nord','solarized-light','adwaita']) {
+    await page.locator('[data-theme-select]').selectOption(theme);
+    await expect(row).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+   }
+  }
+ } finally {await fs.rm(child,{force:true});}
+});

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -52,6 +53,8 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	DeviceScope                       string
+	Opened                            map[string]string
 	Groups                            []ListGroup
 	Options                           url.Values
 	Rollup                            map[string]*Progress
@@ -523,6 +526,12 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			visible := filterSnapshot(snapshot, perms)
 			waits := taskWaits(c.Request().Context(), store, visible.Tasks, perms.User.Username)
 			p := visiblePage(visible, c.QueryParams(), perms, pub, waits)
+			root := ""
+			if docs != nil {
+				root = docs.Workspace
+			}
+			p.DeviceScope = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", root, p.User.ID, p.User.CreatedAt))))
+			p.Opened, _ = store.Opened(c.Request().Context(), p.User.ID)
 			p.CSRF = pubengine.CsrfToken(c)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {
@@ -549,6 +558,27 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 		})
 	}
 	e.GET("/api/ws/", hub.Handle(publicOrigin))
+	e.POST("/api/opened/", func(c echo.Context) error {
+		perms, _, _, ok := authenticateRequest(c, store)
+		if !ok {
+			return c.NoContent(401)
+		}
+		id := c.FormValue("id")
+		for _, task := range w.Snapshot().Tasks {
+			if task.ID != id || !perms.CanViewProject(task.System) {
+				continue
+			}
+			version := task.State + ":" + task.Revision
+			if version != c.FormValue("version") {
+				return c.NoContent(409)
+			}
+			if err := store.MarkOpened(c.Request().Context(), perms.User.ID, id, version); err != nil {
+				return c.NoContent(500)
+			}
+			return c.JSON(200, map[string]bool{"ok": true})
+		}
+		return c.NoContent(404)
+	})
 
 	assetFS, _ := fs.Sub(files, "assets")
 	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png", "marks.svg", "pixel.woff"} {
@@ -597,7 +627,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 	paths := map[string]bool{
 		"/": true, "/login/": true, "/logout/": true,
 		"/api/view/": true, "/api/snapshot/": true, "/api/ws/": true,
-		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
+		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
 		"/public/app.js": true, "/public/style.css": true,
@@ -613,7 +643,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
 		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
-		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
+		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true,
 	}
 	getAndPost := map[string]bool{
 		"/login/": true, "/api/tasks/": true,
