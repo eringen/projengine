@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -267,4 +268,73 @@ func (p Page) Selected(s Subject) bool {
 		return p.Assignee == s.Value
 	}
 	return p.Owner == s.Value && p.Assignee == ""
+}
+
+// Project lookup only considers writable systems. Exact system names remain
+// authoritative even when a project label is shared across multiple systems.
+func normalized(value string) string {
+	return strings.ToLower(strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.TrimSpace(value)))
+}
+func resolveSystem(s workspace.Snapshot, perms auth.Permissions, value string, create bool) (string, error) {
+	value = strings.TrimSpace(value)
+	known := map[string]bool{}
+	for _, t := range s.Tasks {
+		if perms.CanEditTasks(t.System) {
+			known[t.System] = true
+		}
+	}
+	for id, g := range perms.Projects {
+		if id != "*" && g.CanEditTasks {
+			known[id] = true
+		}
+	}
+	if s.Directory != nil {
+		for id := range s.Directory.Systems {
+			if perms.CanEditTasks(id) {
+				known[id] = true
+			}
+		}
+	}
+	if known[value] {
+		return value, nil
+	}
+	match := normalized(value)
+	choices := map[string]bool{}
+	for id := range known {
+		if normalized(id) == match {
+			choices[id] = true
+		}
+	}
+	if s.Directory != nil {
+		for _, g := range s.Directory.Projects {
+			hit := normalized(g.Name) == match || normalized(g.ID) == match
+			if perms.AllProjects || perms.User.IsAdmin {
+				for _, alias := range g.Aliases {
+					hit = hit || normalized(alias) == match
+				}
+			}
+			if !hit {
+				continue
+			}
+			if known[g.Default] {
+				choices[g.Default] = true
+				continue
+			}
+			for _, id := range g.Systems {
+				if known[id] {
+					choices[id] = true
+				}
+			}
+		}
+	}
+	if len(choices) > 1 {
+		return "", errors.New("Several systems match. Choose an exact system ID.")
+	}
+	for id := range choices {
+		return id, nil
+	}
+	if s.Directory != nil && !create && (perms.User.IsAdmin || perms.AllEditTasks) {
+		return "", errors.New("Choose an existing project or confirm a new project ID.")
+	}
+	return value, nil // Explicit IDs still go through the normal write authorizer.
 }

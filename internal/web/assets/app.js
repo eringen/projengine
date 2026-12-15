@@ -506,25 +506,67 @@
     }
   });
 
+  function editorChoices() {
+    return JSON.parse(workspace.querySelector('.workspace-content').dataset.editor);
+  }
+
   function buildProjectField(projects, currentValue, isAdmin, inputId) {
-    const allowFree = isAdmin || projects.includes('*');
-    const cleanList = projects.filter(p => p && p !== '*');
-    if (allowFree) {
-      const listId = inputId + '-list';
-      const datalist = el('datalist', { id: listId }, cleanList.map(p => el('option', { value: p })));
-      const input = el('input', {
-        id: inputId, name: 'system', type: 'text', required: true,
-        value: currentValue || cleanList[0] || '', placeholder: 'project-slug',
-        list: listId, autocomplete: 'off',
-      });
-      return el('div', { className: 'field-control' }, [input, datalist]);
+    const choices = editorChoices().Projects || [];
+    const names = new Map(choices.map(p=>[p.ID,p]));
+    const ids = [...new Set([...projects,...names.keys(),currentValue].filter(v=>v && v!=='*'))];
+    const label = id => names.get(id)?.Label && names.get(id).Label!==id ? names.get(id).Label+' · '+id : id;
+    if (!isAdmin && !projects.includes('*')) {
+      return el('select',{id:inputId,name:'system',required:true},[
+        ...(!currentValue?[el('option',{value:'',text:'Choose project'})]:[]),
+        ...ids.map(id=>el('option',{value:id,text:label(id),selected:id===currentValue})),
+      ]);
     }
-    const opts = cleanList.slice();
-    if (currentValue && !opts.includes(currentValue)) opts.unshift(currentValue);
-    const select = el('select', { id: inputId, name: 'system', required: true },
-      opts.map(p => el('option', { value: p, text: p, selected: p === (currentValue || opts[0]) }))
-    );
-    return select;
+
+    const listId = inputId+'-list';
+    const datalist = el('datalist',{id:listId},ids.map(id=>el('option',{value:id,label:label(id)})));
+    const input = el('input',{id:inputId,name:'system',type:'text',required:true,value:currentValue,
+      placeholder:'Find a project or enter a new ID',list:listId,autocomplete:'off'});
+    const note = el('small',{className:'project-advice','aria-live':'polite'});
+    const confirm = el('input',{type:'checkbox',value:'1',name:'new_project'});
+    const consent = el('label',{className:'draft-option'},[confirm,'Create a separate project']);
+    const normalize = value=>value.trim().toLowerCase().replace(/[ _-]/g,'');
+    function suggest() {
+      const value = input.value.trim();
+      const key = normalize(value);
+      const matches = choices.filter(p=>[p.ID,p.Label,p.Group,...(p.Aliases||[])].some(v=>v && normalize(v)===key));
+      const existing = ids.includes(value);
+      const unknown = value && !existing && !matches.length;
+      confirm.checked = false;
+      confirm.disabled = !unknown;
+      confirm.required = Boolean(unknown);
+      consent.hidden = !unknown;
+      note.replaceChildren();
+      if (existing) {
+        if (label(value)!==value) note.textContent = label(value);
+        return;
+      }
+      if (!key) return;
+      const similar = matches.length ? matches : choices.filter(p=>[p.ID,p.Label,p.Group,...(p.Aliases||[])]
+        .some(v=>v && (normalize(v).includes(key)||key.includes(normalize(v)))));
+      if (similar.length) {
+        note.append('Use existing ');
+        for (const p of similar.slice(0,5)) {
+          note.append(el('button',{type:'button',className:'text-link',text:label(p.ID),onClick:()=>{
+            input.value=p.ID;
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            input.focus();
+          }}));
+        }
+      } else if (unknown) note.textContent='New ID · lowercase letters, numbers and hyphens';
+    }
+    input.addEventListener('input',suggest);
+    input.addEventListener('change',suggest);
+    suggest();
+    return el('div',{className:'field-control'},[input,datalist,note,consent]);
+  }
+
+  function projectControl(id,field) {
+    return el('div',{className:'project-control'},[el('label',{for:id,text:'Project / system'}),field]);
   }
 
   function buildAreaField(currentValue, inputId) {
@@ -632,9 +674,13 @@
     const isAdmin = content && content.dataset.isAdmin === 'true';
     const projects = (content?.dataset.editableProjects || '').split(',').filter(Boolean);
     const defaults = stored('defaults',{});
-    const urlProject = new URLSearchParams(location.search).get('project') || defaults.system || '';
-    const defaultProject = (urlProject && (isAdmin || projects.includes('*') || projects.includes(urlProject)))
-      ? urlProject : (projects.find(p => p !== '*') || '');
+    const params = new URLSearchParams(location.search);
+    const group = params.get('collection');
+    const members = (editorChoices().Projects||[]).filter(p=>group && p.Group===group);
+    const selected = params.get('project');
+    const defaultProject = group ? (members.find(p=>p.Default)?.ID || (members.length===1 ? members[0].ID : ''))
+      : selected ? (projects.includes(selected)?selected:'')
+      : projects.includes(defaults.system) ? defaults.system : projects.length===1 ? projects[0] : '';
 
     modalReturnFocus = document.activeElement;
     modalOpen = true;
@@ -660,7 +706,7 @@
     const form = el('form', { className: 'task-modal-form', id: 'create-task-form' }, [
       el('div', { className: 'task-form-grid' }, [
         el('label', { className: 'task-field-full', for: 'create-task-title' }, [el('span', { text: 'Title' }), titleInput]),
-        el('label', { for: 'create-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
+        projectControl('create-task-system',projectField),
         el('label', { for: 'create-task-area' }, [el('span', { text: 'Area' }), areaField]),
       ]),
       taskMetadata(),
@@ -788,14 +834,22 @@
     const stateSelect = el('select', { id: 'edit-task-state', name: 'target_state', disabled: !data.canMove },
       stateOptions.map(st => el('option', { value: st, text: st, selected: st === targetState }))
     );
-    const ownerDefault = targetState === 'ready' || targetState === 'inbox' ? '' :
+    const ownerDefault = targetState === data.state ? origOwner : targetState === 'ready' || targetState === 'inbox' ? '' :
       (targetState === 'active' && !origOwner) ? (data.actor || '') : origOwner;
     const ownerInput = el('input', {
       id: 'edit-task-owner', name: 'owner', type: 'text', value: ownerDefault,
-      placeholder: 'Unassigned',
+      placeholder: 'Unassigned', list: 'eligible-owners', autocomplete:'off',
       disabled: !data.canTransferOwner,
     });
 
+    const ownerField = el('div',{className:'project-control'},[
+      el('label',{for:'edit-task-owner',text:'Assignee'}),ownerInput,
+      el('datalist',{id:'eligible-owners'},(editorChoices().Users||[]).map(u=>el('option',{value:u.ID,label:u.Label}))),
+    ]);
+    if (data.canTransferOwner) ownerField.append(el('button',{type:'button',className:'text-link',text:'Assign to me',onClick:()=>{
+      ownerInput.value=data.actor;
+      ownerInput.dispatchEvent(new Event('input',{bubbles:true}));
+    }}));
     stateSelect.addEventListener('change', () => {
       modalDirty = true;
       if (stateSelect.value === 'ready' || stateSelect.value === 'inbox') ownerInput.value = '';
@@ -829,10 +883,10 @@
       el('input', { type: 'hidden', name: 'expected_revision', value: data.revision }),
       el('div', { className: 'task-form-grid' }, [
         el('label', { className: 'task-field-full', for: 'edit-task-title' }, [el('span', { text: 'Title' }), titleInput]),
-        el('label', { for: 'edit-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
+        projectControl('edit-task-system',projectField),
         el('label', { for: 'edit-task-area' }, [el('span', { text: 'Area' }), areaField]),
         el('label', { for: 'edit-task-state' }, [el('span', { text: 'State' }), stateSelect]),
-        el('label', { for: 'edit-task-owner' }, [el('span', { text: 'Owner' }), ownerInput]),
+        ownerField,
       ]),
       taskMetadata(task),
       ...sectionFields,
@@ -868,6 +922,7 @@
         const sysEl = form.elements.system;
         if (sysEl && sysEl.value !== origSystem) {
           params.set('system', sysEl.value);
+          if (form.elements.new_project?.checked) params.set('new_project','1');
         }
         if (!ownerInput.disabled && ownerInput.value !== origOwner) {
           params.set('owner', ownerInput.value);
@@ -1205,6 +1260,7 @@
     const draft=stored(key,null);
     if (trusted.checked && draft?.expires>Date.now() && draft.values && (allowAny || projects.includes(draft.values.system))) {
       for (const f of fields) if (typeof draft.values[f.name]==='string') f.value=draft.values[f.name];
+      form.elements.system?.dispatchEvent(new Event('change'));
       label.append(' · Draft restored');
       modalDirty=true;
     } else remember(key,null);

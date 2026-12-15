@@ -353,12 +353,16 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		for _, name := range workspace.SectionNames {
 			sections[name] = c.FormValue("section_" + name)
 		}
+		system, err := resolveSystem(watcher.Snapshot(), perms, c.FormValue("system"), c.FormValue("new_project") == "1")
+		if err != nil {
+			return refuse(c, 422, err.Error())
+		}
 		rec, err := docs.CreateTask(workspace.TaskCreateInput{
 			Metadata:      taskMetadata(c),
 			Publish:       publisher(c, perms, token),
 			Title:         c.FormValue("title"),
 			Area:          c.FormValue("area"),
-			System:        c.FormValue("system"),
+			System:        system,
 			Sections:      sections,
 			ActorUsername: perms.User.Username,
 		}, func(system string) error {
@@ -405,7 +409,10 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			input.Area = &v
 		}
 		if c.Request().Form.Has("system") {
-			v := c.FormValue("system")
+			v, err := resolveSystem(watcher.Snapshot(), perms, c.FormValue("system"), c.FormValue("new_project") == "1")
+			if err != nil {
+				return refuse(c, 422, err.Error())
+			}
 			input.System = &v
 		}
 		if c.Request().Form.Has("owner") {

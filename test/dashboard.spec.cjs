@@ -297,6 +297,7 @@ test('create task, drag-and-drop move, keyboard quick move, edit modal, and 409/
  await expect(page.locator('#create-task-form')).toBeVisible();
  await page.locator('#create-task-title').fill('Browser created task');
  await page.locator('#create-task-system').fill('alpha');
+ await page.getByLabel('Create a separate project').check();
  await page.locator('#create-sec-outcome').fill('Deliver a board-created task.');
  await page.locator('#create-sec-approach').fill('Create in browser and move across columns.');
  await page.locator('#create-sec-completion-checks').fill('Verify card moves and persists.');

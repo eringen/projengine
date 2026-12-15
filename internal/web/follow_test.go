@@ -82,3 +82,31 @@ func TestFollowingVisibleSubjects(t *testing.T) {
 		t.Fatal("exact links changed")
 	}
 }
+
+func TestResolveProjectNames(t *testing.T) {
+	g := workspace.ProjectGroup{ID: "book-fair", Name: "Book Fair", Aliases: []string{"Festival"}, Systems: []string{"stalls", "stage"}, Default: "stalls"}
+	s := workspace.Snapshot{Directory: &workspace.Directory{Projects: []workspace.ProjectGroup{g}, Systems: map[string]*workspace.ProjectGroup{"stalls": &g, "stage": &g}}}
+	admin := auth.Permissions{User: auth.User{IsAdmin: true}}
+	for _, name := range []string{"Book Fair", "book-fair", "BOOK_FAIR", "festival", "stalls"} {
+		if got, err := resolveSystem(s, admin, name, false); err != nil || got != "stalls" {
+			t.Fatal(name, got, err)
+		}
+	}
+	if got, err := resolveSystem(s, admin, "stage", false); err != nil || got != "stage" {
+		t.Fatal(got, err)
+	}
+	if _, err := resolveSystem(s, admin, "festival-extra", false); err == nil {
+		t.Fatal("silent project creation")
+	}
+	if got, err := resolveSystem(s, admin, "festival-extra", true); err != nil || got != "festival-extra" {
+		t.Fatal(got, err)
+	}
+	restricted := auth.Permissions{Projects: map[string]auth.ProjectGrant{"stage": {CanView: true, CanEditTasks: true}}}
+	if got, err := resolveSystem(s, restricted, "book fair", false); err != nil || got != "stage" {
+		t.Fatal(got, err)
+	}
+	s.Directory.Projects[0].Default = ""
+	if _, err := resolveSystem(s, admin, "festival", false); err == nil {
+		t.Fatal("ambiguous alias")
+	}
+}

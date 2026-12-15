@@ -2501,3 +2501,8 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .follow-manager { padding: 8px; }
   .follow-manager .follow-button { padding: 5px; }
 }
+.project-control { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.project-control .draft-option[hidden] { display: none; }
+.project-control .text-link { cursor: pointer; display: block; text-align: left; padding: 4px 0; border: 0; background: transparent; overflow-wrap: anywhere; }
+.project-advice { display: block; color: var(--text-secondary); font: 11px/1.4 var(--console); overflow-wrap: anywhere; margin-top: 4px; }
+.project-advice:empty { display: none; }
