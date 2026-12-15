@@ -625,25 +625,38 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 	})
 
 	assetFS, _ := fs.Sub(files, "assets")
-	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png", "coast-full.png", "marks.svg", "icons.svg", "pixel.woff"} {
-		body, _ := fs.ReadFile(assetFS, name)
-		kind := map[string]string{
-			"style.css":      "text/css; charset=utf-8",
-			"theme.js":       "text/javascript; charset=utf-8",
-			"talkdom-ws.js":  "text/javascript; charset=utf-8",
-			"app.js":         "text/javascript; charset=utf-8",
-			"editor.js":      "text/javascript; charset=utf-8",
-			"favicon.svg":    "image/svg+xml",
-			"marks.svg":      "image/svg+xml",
-			"icons.svg":      "image/svg+xml",
-			"pixel.woff":     "font/woff",
-			"coast.png":      "image/png",
-			"coast-full.png": "image/png",
-		}[name]
+	for name, kind := range embeddedTypes {
+		body, err := fs.ReadFile(assetFS, name)
+		if err != nil {
+			panic(err) // A listed asset must be present in the embedded release.
+		}
+		// Compression can vary by request. The tag identifies the original bytes.
+		tag := fmt.Sprintf("W/\"%x\"", sha256.Sum256(body))
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
-			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
+			e.Add(method, "/public/"+name, func(c echo.Context) error {
+				h := c.Response().Header()
+				h.Set("ETag", tag)
+				h.Set("Content-Type", kind)
+				http.ServeContent(c.Response(), c.Request(), name, time.Time{}, bytes.NewReader(body))
+				return nil
+			})
 		}
 	}
+}
+
+// The framework serves talkdom.js itself with its own content tag.
+var embeddedTypes = map[string]string{
+	"style.css":      "text/css; charset=utf-8",
+	"theme.js":       "text/javascript; charset=utf-8",
+	"talkdom-ws.js":  "text/javascript; charset=utf-8",
+	"app.js":         "text/javascript; charset=utf-8",
+	"editor.js":      "text/javascript; charset=utf-8",
+	"favicon.svg":    "image/svg+xml",
+	"marks.svg":      "image/svg+xml",
+	"icons.svg":      "image/svg+xml",
+	"pixel.woff":     "font/woff",
+	"coast.png":      "image/png",
+	"coast-full.png": "image/png",
 }
 
 // PublicOrigin is an explicit HTTPS endpoint, not a value inferred from headers.
@@ -675,14 +688,14 @@ func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) ec
 		"/api/view/": true, "/api/templates/": true, "/api/snapshot/": true, "/api/ws/": true,
 		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
 		"/healthz/":          true,
-		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
-		"/public/app.js": true, "/public/style.css": true,
-		"/public/marks.svg": true, "/public/icons.svg": true, "/public/pixel.woff": true,
-		"/public/coast.png": true, "/public/coast-full.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
-		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
+		"/public/talkdom.js": true,
+		"/admin/":            true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
 		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
+	}
+	for name := range embeddedTypes {
+		paths["/public/"+name] = true
 	}
 	postOnly := map[string]bool{
 		"/logout/": true, "/admin/login/": true, "/admin/logout/": true,
@@ -707,7 +720,12 @@ func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) ec
 			}
 			c.Response().Before(func() {
 				h := c.Response().Header()
-				h.Set("Cache-Control", "no-store")
+				if strings.HasPrefix(path, "/public/") && paths[path] && h.Get("ETag") != "" {
+					// Only known, version-checked static files may be reused by this browser.
+					h.Set("Cache-Control", "private, no-cache")
+				} else {
+					h.Set("Cache-Control", "no-store")
+				}
 				h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 				h.Set("Referrer-Policy", "same-origin")
 				h.Set("X-Content-Type-Options", "nosniff")

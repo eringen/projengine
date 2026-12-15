@@ -248,7 +248,26 @@ Working
 		if resp.StatusCode != 200 {
 			t.Fatalf("%s: %d", path, resp.StatusCode)
 		}
-		if resp.Header.Get("Cache-Control") != "no-store" || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self' 'unsafe-inline'") {
+		policy := "no-store"
+		if strings.HasPrefix(path, "/public/") {
+			policy = "private, no-cache"
+			tag := resp.Header.Get("ETag")
+			if tag == "" {
+				t.Fatalf("%s has no tag", path)
+			}
+			req, _ := http.NewRequest("GET", "http://"+addr+path, nil)
+			req.Header.Set("If-None-Match", tag)
+			cached, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(cached.Body)
+			cached.Body.Close()
+			if cached.StatusCode != 304 || len(data) != 0 {
+				t.Fatalf("%s did not revalidate: %d, %d bytes", path, cached.StatusCode, len(data))
+			}
+		}
+		if resp.Header.Get("Cache-Control") != policy || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self' 'unsafe-inline'") {
 			t.Fatal("security headers overridden")
 		}
 		if path == "/public/theme.js" && !strings.Contains(resp.Header.Get("Content-Type"), "text/javascript") {
