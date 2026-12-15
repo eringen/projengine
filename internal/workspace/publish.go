@@ -152,7 +152,7 @@ func parseTaskPath(p string) (state, id string, ok bool) {
 }
 
 func taskContentEdited(headTask, workTask Task, headRaw, workRaw []byte) bool {
-	if headTask.Title != workTask.Title ||
+	if !headTask.TaskMetadata.equal(workTask.TaskMetadata) || headTask.Title != workTask.Title ||
 		headTask.Area != workTask.Area ||
 		headTask.System != workTask.System ||
 		headTask.Created != workTask.Created {

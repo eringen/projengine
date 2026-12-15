@@ -27,6 +27,7 @@ var comments = regexp.MustCompile(`(?s)<!--.*?-->`)
 const maxTaskBytes = 1 << 20
 
 type Task struct {
+	TaskMetadata
 	ID       string            `json:"id"`
 	Title    string            `json:"title"`
 	Area     string            `json:"area"`
@@ -68,7 +69,11 @@ func Parse(data []byte, state, name string) (Task, error) {
 	if len(parts) != 3 || parts[0] != "" {
 		return task, errors.New("missing frontmatter")
 	}
-	fields := map[string]*string{"id": &task.ID, "title": &task.Title, "area": &task.Area, "system": &task.System, "owner": &task.Owner, "created": &task.Created, "updated": &task.Updated}
+	required := map[string]any{"id": &task.ID, "title": &task.Title, "area": &task.Area, "system": &task.System, "owner": &task.Owner, "created": &task.Created, "updated": &task.Updated}
+	fields := task.TaskMetadata.fields()
+	for k, v := range required {
+		fields[k] = v
+	}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(parts[1]), "\n") {
 		key, value, ok := strings.Cut(line, ":")
@@ -77,12 +82,20 @@ func Parse(data []byte, state, name string) (Task, error) {
 			return task, errors.New("invalid frontmatter field")
 		}
 		raw := strings.TrimSpace(value)
-		if len(raw) == 0 || raw[0] != '"' || json.Unmarshal([]byte(raw), dest) != nil {
-			return task, errors.New("frontmatter values must be JSON strings")
+		if err := readField(key, raw, dest); err != nil {
+			return task, err
 		}
 		seen[key] = true
 	}
-	if len(seen) != len(fields) || !slug.MatchString(task.ID) || name != task.ID+".md" {
+	for k := range required {
+		if !seen[k] {
+			return task, errors.New("missing required task field")
+		}
+	}
+	if err := task.TaskMetadata.validate(); err != nil {
+		return task, err
+	}
+	if !slug.MatchString(task.ID) || name != task.ID+".md" {
 		return task, errors.New("invalid task ID or fields")
 	}
 	for _, value := range []string{task.Title, task.Area, task.System} {

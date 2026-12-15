@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -242,7 +243,7 @@ func ExtractRawSections(raw []byte) map[string]string {
 
 // PatchTaskMarkdown surgically updates only changed frontmatter fields and changed
 // standard sections, preserving comments, extra headings, and deliberate spacing.
-func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]string, sectionUpdates map[string]string, bumpDate bool, today string) ([]byte, bool, error) {
+func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]any, sectionUpdates map[string]string, bumpDate bool, today string) ([]byte, bool, error) {
 	eol, fm, body, err := splitFrontmatterAndBody(string(raw))
 	if err != nil {
 		return nil, false, err
@@ -253,6 +254,7 @@ func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]string, sectionUpdate
 	updatedVal := ""
 	updatedIdx := -1
 
+	seen := map[string]bool{}
 	for i, line := range fmLines {
 		if line == "" {
 			continue
@@ -261,6 +263,20 @@ func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]string, sectionUpdate
 		stripped := strings.TrimSuffix(line, "\n")
 		key, val, ok := strings.Cut(stripped, ":")
 		if !ok {
+			continue
+		}
+		seen[key] = true
+		if slices.Contains(OptionalFields, key) {
+			if next, ok := fieldUpdates[key]; ok {
+				line, err := optionalLine(key, next, strings.TrimSpace(val))
+				if err != nil {
+					return nil, false, err
+				}
+				if line != nil {
+					fmLines[i] = *line
+					changed = true
+				}
+			}
 			continue
 		}
 		var current string
@@ -284,11 +300,23 @@ func PatchTaskMarkdown(raw []byte, fieldUpdates map[string]string, sectionUpdate
 			fmLines[i] = replacement
 			changed = true
 			if key == "updated" {
-				updatedVal = next
+				updatedVal, _ = next.(string)
 			}
 		}
 	}
 
+	for _, key := range OptionalFields {
+		if next, ok := fieldUpdates[key]; ok && !seen[key] {
+			line, err := optionalLine(key, next, "")
+			if err != nil {
+				return nil, false, err
+			}
+			if line != nil {
+				fmLines = append(fmLines, *line)
+				changed = true
+			}
+		}
+	}
 	segs := splitBodySegments(body)
 	seenSection := map[string]bool{}
 	for i := range segs {
@@ -710,7 +738,7 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 	}
 	isMove := targetState != currentState
 
-	fieldUpdates := map[string]string{}
+	fieldUpdates := map[string]any{}
 	targetSystem := stored.System
 	if input.System != nil {
 		s := strings.TrimSpace(*input.System)
