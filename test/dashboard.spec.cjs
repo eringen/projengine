@@ -1650,25 +1650,29 @@ test('a friendly project defaults to its intended system and suggests reuse on c
 
 test('project organization previews group and separate choices without touching task files',async({page})=>{
  const cfg=path.join(dir,'projengine.json');
- const file=path.join(dir,'tasks','ready','next.md');
- const before=await fs.readFile(file,'utf8');
- await loginAs(page,adminUser,password,base+'/?view=projects');
- const review=page.locator('.directory-review');
- await review.locator('summary').click();
- await review.locator('[value=demo]').check();
- await review.locator('[name=label]').fill('Reading room');
- await review.getByRole('button',{name:'Group',exact:true}).click();
- await expect(review.locator('[data-review-status]')).toContainText('Reading room · demo');
- const pending=page.waitForEvent('download');
- await review.getByRole('button',{name:/Download/}).click();
- const download=await pending;
- expect(download.suggestedFilename()).toBe('projengine.json');
- const proposed=JSON.parse(await fs.readFile(await download.path(),'utf8'));
- expect(proposed.projects).toContainEqual({id:'demo',name:'Reading room',systems:['demo']});
- await review.getByRole('button',{name:'Keep separate'}).click();
- await expect(review.locator('[data-review-status]')).toContainText('Keep separate');
- await review.getByRole('button',{name:'Skip'}).click();
- await expect(review.locator('[data-proposal]')).toBeHidden();
- expect(await fs.readFile(file,'utf8')).toBe(before);
- await expect(fs.stat(cfg)).rejects.toMatchObject({code:'ENOENT'});
+ const file=path.join(dir,'tasks','ready','reading-room.md');
+ const before=task('reading-room','Open the reading room','','library-events');
+ await fs.writeFile(file,before);
+ try{
+  await loginAs(page,adminUser,password,base+'/?view=projects');
+  const review=page.locator('.directory-review');
+  await expect(review.locator('[value=library-events]')).toBeAttached();
+  await review.locator('summary').click();
+  await review.locator('[value=library-events]').check();
+  await review.locator('[name=label]').fill('Reading room');
+  await review.getByRole('button',{name:'Group',exact:true}).click();
+  await expect(review.locator('[data-review-status]')).toContainText('Reading room · library-events');
+  const pending=page.waitForEvent('download');
+  await review.getByRole('button',{name:/Download/}).click();
+  const download=await pending;
+  expect(download.suggestedFilename()).toBe('projengine.json');
+  const proposed=JSON.parse(await fs.readFile(await download.path(),'utf8'));
+  expect(proposed.projects).toContainEqual({id:'library-events',name:'Reading room',systems:['library-events']});
+  await review.getByRole('button',{name:'Keep separate'}).click();
+  await expect(review.locator('[data-review-status]')).toContainText('Keep separate');
+  await review.getByRole('button',{name:'Skip'}).click();
+  await expect(review.locator('[data-proposal]')).toBeHidden();
+  expect(await fs.readFile(file,'utf8')).toBe(before);
+  await expect(fs.stat(cfg)).rejects.toMatchObject({code:'ENOENT'});
+ }finally{await fs.rm(file,{force:true});}
 });
