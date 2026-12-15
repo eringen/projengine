@@ -1507,3 +1507,21 @@ test('narrow boards fit, keep the stage filter and put matching cards first',asy
   expect(layout.bar).toBeLessThan(110);
  }
 });
+
+test('the mobile workflow exposes all four stages without horizontal scrolling',async({page})=>{
+ await page.setViewportSize({width:320,height:844});
+ await loginAs(page,adminUser,password,base+'/?view=workflow');
+ const steps=page.getByRole('list',{name:'Task stages'}).getByRole('link');
+ await expect(steps).toHaveCount(4);
+ await expect(page.locator('.workflow-diagram')).toBeHidden();
+ // Workspace warnings above the diagram can push it below the fold.
+ await page.locator('.workflow-steps').scrollIntoViewIfNeeded();
+ expect(await page.evaluate(()=>window.scrollX)).toBe(0);
+ for(const [index,state] of ['inbox','ready','active','done'].entries()){
+  await expect(steps.nth(index)).toBeInViewport({ratio:1});
+  await expect(steps.nth(index)).toHaveAttribute('href','/?view=board&state='+state);
+ }
+ await steps.nth(2).click();
+ await expect(page.locator('#state-filter')).toHaveValue('active');
+ await expect(page.locator('.selected-stage')).toHaveAttribute('data-column-state','active');
+});

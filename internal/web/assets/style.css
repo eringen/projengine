@@ -1681,7 +1681,32 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .document-empty p { font-size: 12px; line-height: 1.9; color: var(--text-secondary); }
 
 /* Workflow SVG diagram */
-.workflow-panel { padding: 25px; }
+.workflow-panel { padding: 25px; container-type: inline-size; }
+.workflow-steps { display: none; }
+@container (max-width: 650px) {
+  .workflow-diagram { display: none; }
+  .workflow-steps { display: grid; padding: 0; margin: 0; list-style: none; }
+  .workflow-steps li + li::before {
+    content: "↓";
+    display: block;
+    color: var(--flow-arrow);
+    text-align: center;
+    font: bold 15px/18px var(--console);
+  }
+  .workflow-steps a {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px;
+    background: var(--flow-box-bg);
+    border: 1px solid var(--flow-box-stroke);
+    padding: 10px 12px;
+  }
+  .workflow-steps a:hover { background: var(--flow-box-hover-bg); border-color: var(--flow-box-hover-stroke); }
+  .workflow-steps strong { display: flex; align-items: center; gap: 8px; text-transform: uppercase; font: 650 12px var(--console); }
+  .workflow-steps span { color: var(--accent-text); font: 18px/1 var(--pixel); }
+  .workflow-steps small { grid-column: 1 / -1; color: var(--text-secondary); font-size: 11px; }
+}
 .workflow-diagram { overflow: auto; padding-top: 10px; }
 .workflow-diagram svg { display: block; width: 100%; min-width: 650px; max-width: 1200px; margin: auto; }
 .workflow-arrow-head { fill: var(--flow-arrow); }
@@ -1936,7 +1961,6 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .editor-heading { flex-direction: column; gap: 10px; }
   .document-list strong { font-size: 11px; }
   .login-panel { padding: 20px; }
-  .workflow-diagram { margin-right: -4px; }
   .document-empty { padding: 30px 10px; }
   .document-tabs { gap: 3px; margin-bottom: 18px; }
   .document-tabs > a { font-size: 10px; padding: 9px 8px; gap: 5px; }

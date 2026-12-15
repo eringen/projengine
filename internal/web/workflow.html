@@ -9,7 +9,18 @@
     <text x="493" y="216" text-anchor="middle" class="diagram-caption">Needs revision / handoff</text><text x="495" y="281" text-anchor="middle" class="diagram-caption">Reopen with a new request</text>
     {{range .Columns}}{{if eq .State "inbox"}}<a href="/?view=board&amp;state=inbox" sender="dashboard open: /?view=board&amp;state=inbox" aria-label="Inbox tasks"><g transform="translate(25 35)"><rect x="3" y="3" width="200" height="140" rx="2" class="flow-shadow"/><rect width="200" height="140" rx="2" class="flow-box"/><rect x="18" y="21" width="8" height="8" class="flow-dot inbox"/><text x="34" y="30" class="flow-name">Inbox</text><text x="20" y="83" class="flow-count">{{len .Tasks}}</text><text x="20" y="113" class="flow-hint">Capture the request</text><text x="166" y="32" class="flow-hint">↗</text></g></a>{{else if eq .State "ready"}}<a href="/?view=board&amp;state=ready" sender="dashboard open: /?view=board&amp;state=ready" aria-label="Ready tasks"><g transform="translate(270 35)"><rect x="3" y="3" width="200" height="140" rx="2" class="flow-shadow"/><rect width="200" height="140" rx="2" class="flow-box"/><rect x="18" y="21" width="8" height="8" class="flow-dot ready"/><text x="34" y="30" class="flow-name">Ready</text><text x="20" y="83" class="flow-count">{{len .Tasks}}</text><text x="20" y="113" class="flow-hint">Scope and checks defined</text><text x="166" y="32" class="flow-hint">↗</text></g></a>{{else if eq .State "active"}}<a href="/?view=board&amp;state=active" sender="dashboard open: /?view=board&amp;state=active" aria-label="Active tasks"><g transform="translate(515 35)"><rect x="3" y="3" width="200" height="140" rx="2" class="flow-shadow"/><rect width="200" height="140" rx="2" class="flow-box active-box"/><rect x="18" y="21" width="8" height="8" class="flow-dot active"/><text x="34" y="30" class="flow-name">Active</text><text x="20" y="83" class="flow-count">{{len .Tasks}}</text><text x="20" y="113" class="flow-hint">One owner, one system</text><text x="166" y="32" class="flow-hint">↗</text></g></a>{{else}}<a href="/?view=board&amp;state=done" sender="dashboard open: /?view=board&amp;state=done" aria-label="Done tasks"><g transform="translate(760 35)"><rect x="3" y="3" width="200" height="140" rx="2" class="flow-shadow"/><rect width="200" height="140" rx="2" class="flow-box"/><rect x="18" y="21" width="8" height="8" class="flow-dot done"/><text x="34" y="30" class="flow-name">Done</text><text x="20" y="83" class="flow-count">{{len .Tasks}}</text><text x="20" y="113" class="flow-hint">Result and evidence saved</text><text x="166" y="32" class="flow-hint">↗</text></g></a>{{end}}{{end}}
   </svg></div>
-  <p class="panel-note">Live counts follow the task folders. Backward transitions also allow ready → inbox and active → inbox. Done reopens through inbox.</p>
+  <ol class="workflow-steps" aria-label="Task stages">
+    {{range .Columns}}
+    <li>
+      <a href="/?view=board&amp;state={{.State}}" sender="dashboard open: /?view=board&amp;state={{.State}}">
+        <strong><i class="dot {{.State}}"></i>{{.State}}</strong>
+        <span>{{len .Tasks}}</span>
+        <small>{{if eq .State "inbox"}}Capture the request{{else if eq .State "ready"}}Scope and checks defined{{else if eq .State "active"}}One owner, one system{{else}}Result and evidence saved{{end}}</small>
+      </a>
+    </li>
+    {{end}}
+  </ol>
+  <p class="panel-note">Live counts follow the task folders. Active can return to ready for revision. Ready and active can return to inbox. Done reopens through inbox.</p>
 </section>
 <div class="workflow-guides">
   <section class="panel"><span class="step-number">01</span><h3>Authorize and capture</h3><p>Describe the desired outcome, agree on scope, and decide how success will be checked. Capture a task when the work is ready to be tracked.</p><a href="/admin/?file=workflows%2Fcapture.md" class="text-link">Read capture workflow ↗</a></section>
