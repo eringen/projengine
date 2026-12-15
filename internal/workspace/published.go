@@ -92,6 +92,31 @@ func (p *Published) Read(ctx context.Context) (Snapshot, error) {
 		return snap, nil
 	}
 	snap.PublishedCommit = commit
+	snap, err = p.readTaskTree(ctx, commit, snap)
+	if err != nil {
+		return snap, err
+	}
+	sort.Slice(snap.Tasks, func(i, j int) bool {
+		a, b := snap.Tasks[i], snap.Tasks[j]
+		if a.Updated != b.Updated {
+			return a.Updated > b.Updated
+		}
+		return a.ID < b.ID
+	})
+	snap.Commits, err = readCommits(ctx, p.repo, commit)
+	if err != nil {
+		return snap, err
+	}
+	snap.Available, snap.GitAvailable, snap.LastSuccess = true, true, now
+	p.mu.Lock()
+	p.cached = snap
+	p.mu.Unlock()
+	snap.Warnings = append([]string(nil), snap.Warnings...)
+	return snap, nil
+}
+
+// readTaskTree also accepts the immutable tree of a proposed local commit.
+func (p *Published) readTaskTree(ctx context.Context, commit string, snap Snapshot) (Snapshot, error) {
 	// Pin every read to the resolved commit, even if another push arrives now.
 	tree, err := p.git(ctx, 2<<20, "", "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit, "--", "tasks")
 	if err != nil {
@@ -181,21 +206,5 @@ func (p *Published) Read(ctx context.Context) (Snapshot, error) {
 			return snap, errors.New("unexpected published blob data")
 		}
 	}
-	sort.Slice(snap.Tasks, func(i, j int) bool {
-		a, b := snap.Tasks[i], snap.Tasks[j]
-		if a.Updated != b.Updated {
-			return a.Updated > b.Updated
-		}
-		return a.ID < b.ID
-	})
-	snap.Commits, err = readCommits(ctx, p.repo, commit)
-	if err != nil {
-		return snap, err
-	}
-	snap.Available, snap.GitAvailable, snap.LastSuccess = true, true, now
-	p.mu.Lock()
-	p.cached = snap
-	p.mu.Unlock()
-	snap.Warnings = append([]string(nil), snap.Warnings...)
 	return snap, nil
 }

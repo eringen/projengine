@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -87,5 +89,27 @@ func TestGraphBoundaries(t *testing.T) {
 	active.State = "active"
 	if err := validateEdit([]Task{a, b}, a, active); err != nil {
 		t.Fatalf("parent blocked claim: %v", err)
+	}
+}
+
+func TestRejectInvalidPendingTree(t *testing.T) {
+	_, bare, dir, pub := publishedFixture(t)
+	_, docs := setupTaskWorkspace(t)
+	docs.Workspace = dir
+	orig := fixtureGit(t, bare, "rev-parse", "main")
+	for _, bad := range []struct{ path, extra string }{
+		{"active", ""}, {"ready", "blocked_by: [\"absent\"]\n"}, {"done", "unblock_owner: \"alex\"\nunblock_action: \"check\"\n"},
+	} {
+		path := "tasks/" + bad.path + "/other.md"
+		putFixture(t, dir, path, strings.Replace(fixture("other"), "---\n", "---\n"+bad.extra, 1))
+		if _, err := docs.PublishTasks(t.Context(), pub, "tester", "test@example.invalid", "try invalid", nil); !errors.Is(err, ErrValidation) {
+			t.Fatalf("accepted %s or wrong error: %v", path, err)
+		}
+		if got := fixtureGit(t, bare, "rev-parse", "main"); got != orig {
+			t.Fatal("invalid tree reached remote")
+		}
+		if err := os.Remove(filepath.Join(dir, path)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

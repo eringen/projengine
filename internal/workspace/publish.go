@@ -169,6 +169,10 @@ func taskContentEdited(headTask, workTask Task, headRaw, workRaw []byte) bool {
 }
 
 func (d *Documents) inspectPendingTaskChanges(ctx context.Context, taskPaths []string) []PendingTaskChange {
+	return d.inspectChanges(ctx, taskPaths, "HEAD", "")
+}
+
+func (d *Documents) inspectChanges(ctx context.Context, taskPaths []string, head, tree string) []PendingTaskChange {
 	type parsedSide struct {
 		path  string
 		state string
@@ -194,7 +198,7 @@ func (d *Documents) inspectPendingTaskChanges(ctx context.Context, taskPaths []s
 		var headSide, workSide parsedSide
 		var unknown bool
 
-		if hb, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", "HEAD:"+p); err == nil {
+		if hb, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", head+":"+p); err == nil {
 			hasHead = true
 			if tk, err := Parse(hb, state, path.Base(p)); err == nil && tk.ID == id {
 				headSide = parsedSide{path: p, state: state, task: tk, raw: hb}
@@ -202,7 +206,16 @@ func (d *Documents) inspectPendingTaskChanges(ctx context.Context, taskPaths []s
 				unknown = true
 			}
 		}
-		if rootErr == nil {
+		if tree != "" {
+			if wb, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", tree+":"+p); err == nil {
+				hasWork = true
+				if tk, err := Parse(wb, state, path.Base(p)); err == nil && tk.ID == id {
+					workSide = parsedSide{path: p, state: state, task: tk, raw: wb}
+				} else {
+					unknown = true
+				}
+			}
+		} else if rootErr == nil {
 			if _, statErr := regularPath(root, p); statErr == nil {
 				if wb, err := readRootFile(root, p); err == nil {
 					hasWork = true
@@ -449,6 +462,40 @@ func (d *Documents) publishLocked(ctx context.Context, published *Published, act
 		return PublishResult{}, ErrNothingToPublish
 	}
 
+	// Pin authorization and graph checks to the exact staged content for both
+	// signed single-task saves and explicit batch retries.
+	changed, err := runGitBytes(ctx, d.Workspace, "diff-tree", "--no-renames", "--name-only", "-r", "-z", prevTree, newTree, "--", "tasks")
+	if err != nil || len(changed) == 0 {
+		return PublishResult{}, ErrPublishConflict
+	}
+	files := strings.Split(strings.TrimSuffix(string(changed), "\x00"), "\x00")
+	changes := d.inspectChanges(ctx, files, prevTree, newTree)
+	if authorize != nil {
+		if err := authorize(changes); err != nil {
+			return PublishResult{}, err
+		}
+	}
+	for _, ch := range changes {
+		if ch.Unknown || (d.AutoPublishKey != "" && ch.IsDelete) {
+			return PublishResult{}, ErrPublishForbidden
+		}
+		if ch.IsMove && !AllowedTransition(ch.OldState, ch.NewState) {
+			return PublishResult{}, ValidationError{"invalid task transition in pending changes"}
+		}
+	}
+	gitSource := &Published{repo: d.Workspace}
+	before, err := gitSource.readTaskTree(ctx, prevTree, Snapshot{})
+	if err != nil {
+		return PublishResult{}, ErrPublishConflict
+	}
+	after, err := gitSource.readTaskTree(ctx, newTree, Snapshot{})
+	if err != nil || len(after.Warnings) > 0 {
+		return PublishResult{}, ValidationError{"cannot publish an invalid or duplicate task"}
+	}
+	if err := validateCandidate(IndexTasks(before.Tasks), IndexTasks(after.Tasks)); err != nil {
+		// Full-tree errors can involve a project invisible to this publisher.
+		return PublishResult{}, ValidationError{"pending tasks violate workflow or dependency rules. Review the batch before publishing"}
+	}
 	if saved != nil {
 		blob, err := runGitBytes(ctx, d.Workspace, "show", "--end-of-options", newTree+":"+saved.Path)
 		if err != nil || string(blob) != saved.Raw {
