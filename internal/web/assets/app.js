@@ -421,6 +421,7 @@
     if (response.status === 401) {
       handleAuthExpired();
     }
+    if (!response.ok && payload?.nextStep) payload.error += ' ' + payload.nextStep;
     return { response, payload };
   }
 

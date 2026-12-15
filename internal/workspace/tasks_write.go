@@ -162,7 +162,7 @@ func ValidateTaskWorkflow(task Task, activeTasks []Task) error {
 		}
 		for _, other := range activeTasks {
 			if other.ID != task.ID && other.System == task.System {
-				return ValidationError{fmt.Sprintf("project %s already has active task %s", task.System, other.ID)}
+				return ValidationError{fmt.Sprintf("project %s already has active task %s owned by %s", task.System, other.ID, other.Owner)}
 			}
 		}
 	}

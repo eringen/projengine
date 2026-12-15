@@ -309,7 +309,7 @@ def main():
                     raise ValueError(f"Complete prerequisite {target_id} first")
             if not args.owner.strip():
                 raise ValueError("Supply --owner when claiming a task")
-            conflicts = [m["id"] for p, m, _ in records
+            conflicts = [m["id"] + " owned by " + m["owner"] for p, m, _ in records
                          if p.parent.name == "active" and m["system"] == meta["system"]]
             if conflicts:
                 raise ValueError(f"System {meta['system']} is claimed by {', '.join(conflicts)}")
@@ -332,5 +332,21 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        message = str(exc)
+        code, boundary, who, step = ("invalid_input", "validation", "editor",
+                                     "Correct the indicated fields and retry.")
+        if "is claimed by" in message:
+            code, boundary, who, step = ("project_busy", "one active task per project",
+                                         "claim owner", "Finish or release the active task.")
+        elif "Owned by" in message:
+            code, boundary, who, step = ("forbidden", "claim ownership", "claim owner",
+                                         "Coordinate a handoff with the current owner.")
+        elif "prerequisite" in message or "manual wait" in message:
+            code, boundary, who, step = ("blocked", "prerequisites", "project editor",
+                                         "Resolve the blockers before claiming.")
+        elif isinstance(exc, OSError):
+            code, boundary, who, step = ("storage", "checkout", "workspace operator",
+                                         "Check checkout permissions and sync status.")
+        print(json.dumps(dict(error=message, code=code, boundary=boundary,
+                              whoCanAct=who, nextStep=step)), file=sys.stderr)
         sys.exit(1)

@@ -228,7 +228,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *worksp
 		perms, _, _, ok := authenticateRequest(c, store)
 		if !ok {
 			if wantsJSON(c) {
-				_ = c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+				_ = refuse(c, http.StatusUnauthorized, "Sign in required")
 			} else {
 				_ = c.Redirect(http.StatusFound, "/login/?next="+url.QueryEscape(c.Request().URL.RequestURI()))
 			}
@@ -236,7 +236,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *worksp
 		}
 		if !perms.CanManageTeams() {
 			if wantsJSON(c) {
-				_ = c.JSON(http.StatusForbidden, map[string]string{"error": "Admin access required"})
+				_ = refuse(c, http.StatusForbidden, "Admin access required")
 			} else {
 				_ = c.String(http.StatusForbidden, "Admin access required")
 			}
@@ -248,7 +248,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *worksp
 	reply := func(c echo.Context, status int, notice, errMsg string, extra map[string]any) error {
 		if wantsJSON(c) {
 			if errMsg != "" {
-				return c.JSON(status, map[string]string{"error": errMsg})
+				return refuse(c, status, errMsg)
 			}
 			if extra == nil {
 				extra = map[string]any{}

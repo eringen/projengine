@@ -281,18 +281,18 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 	e.GET("/api/tasks/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
 		if !ok {
-			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			return refuse(c, http.StatusUnauthorized, "Sign in required")
 		}
 		if docs == nil {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "Task editing is unavailable"})
+			return refuse(c, http.StatusForbidden, "Task editing is unavailable")
 		}
 		id := strings.TrimSpace(c.QueryParam("id"))
 		rec, err := docs.ReadTask(id)
 		if err != nil {
-			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
+			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		if !perms.CanViewProject(rec.Task.System) {
-			return c.JSON(http.StatusNotFound, map[string]string{"error": "Task not found"})
+			return refuse(c, http.StatusNotFound, "Task not found")
 		}
 		transitions := []string{}
 		for _, st := range workspace.States {
@@ -328,13 +328,13 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 	e.POST("/api/tasks/", func(c echo.Context) error {
 		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
-			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			return refuse(c, http.StatusUnauthorized, "Sign in required")
 		}
 		if docs == nil {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "Task creation is disabled"})
+			return refuse(c, http.StatusForbidden, "Task creation is disabled")
 		}
 		if err := c.Request().ParseForm(); err != nil {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
+			return refuse(c, http.StatusBadRequest, "Invalid form")
 		}
 		sections := map[string]string{}
 		for _, name := range workspace.SectionNames {
@@ -356,7 +356,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return nil
 		})
 		if err != nil {
-			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
+			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		return saved(c, http.StatusCreated, rec, perms)
 	})
@@ -365,13 +365,13 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 	e.POST("/api/tasks/edit/", func(c echo.Context) error {
 		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
-			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			return refuse(c, http.StatusUnauthorized, "Sign in required")
 		}
 		if docs == nil {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "Task editing is disabled"})
+			return refuse(c, http.StatusForbidden, "Task editing is disabled")
 		}
 		if err := c.Request().ParseForm(); err != nil {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
+			return refuse(c, http.StatusBadRequest, "Invalid form")
 		}
 		input := workspace.TaskUpdateInput{
 			Metadata:         taskMetadata(c),
@@ -407,7 +407,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		}
 		rec, err := docs.UpdateTask(input, liveTaskAuthorizer(c, token))
 		if err != nil {
-			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
+			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		return saved(c, http.StatusOK, rec, perms)
 	})
@@ -416,13 +416,13 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 	e.POST("/api/tasks/move/", func(c echo.Context) error {
 		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
-			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			return refuse(c, http.StatusUnauthorized, "Sign in required")
 		}
 		if docs == nil {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "Card moves are disabled"})
+			return refuse(c, http.StatusForbidden, "Card moves are disabled")
 		}
 		if err := c.Request().ParseForm(); err != nil {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
+			return refuse(c, http.StatusBadRequest, "Invalid form")
 		}
 		input := workspace.TaskUpdateInput{
 			Publish:          publisher(c, perms, token),
@@ -438,7 +438,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		}
 		rec, err := docs.UpdateTask(input, liveTaskAuthorizer(c, token))
 		if err != nil {
-			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
+			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		return saved(c, http.StatusOK, rec, perms)
 	})
@@ -447,20 +447,20 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 	e.POST("/api/publish/", func(c echo.Context) error {
 		perms, _, token, ok := authenticateRequest(c, store)
 		if !ok {
-			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Sign in required"})
+			return refuse(c, http.StatusUnauthorized, "Sign in required")
 		}
 		if !perms.User.IsAdmin && !perms.CanCreateAnyTask() && !perms.CanMoveAnyTask() {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "You do not have permission to publish task changes"})
+			return refuse(c, http.StatusForbidden, "You do not have permission to publish task changes")
 		}
 		if docs != nil && docs.DisablePublish {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "Browser publication is disabled. Publish through Git."})
+			return refuse(c, http.StatusForbidden, "Browser publication is disabled. Publish through Git.")
 		}
 		if docs == nil || watcher.Published == nil {
-			return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": workspace.ErrPublishDisabled.Error()})
+			return refuse(c, http.StatusUnprocessableEntity, workspace.ErrPublishDisabled.Error())
 		}
 		res, err := docs.PublishTasks(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", strings.TrimSpace(c.FormValue("message")), liveAuthorizer(c, token))
 		if err != nil {
-			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
+			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		watcher.Refresh(c.Request().Context())
 		hub.NotifyPublish(res.Systems, res.HasUnknown && len(res.Systems) == 0)

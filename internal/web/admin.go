@@ -158,7 +158,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 			doc, err := docs.Read(c.Request().Context(), name)
 			if err != nil {
 				populateDocuments(&p, list, perms, taskSys)
-		p.Page.AdminSection = p.Section
+				p.Page.AdminSection = p.Section
 				return p, http.StatusNotFound, err
 			}
 			if !canViewDocument(doc, perms, taskSys) {
@@ -200,14 +200,23 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 		e.Add(method, "/admin/raw/", func(c echo.Context) error {
 			perms, _, _, ok := authenticateRequest(c, store)
 			if !ok {
+				if wantsJSON(c) {
+					return refuse(c, http.StatusUnauthorized, "Sign in to view Markdown")
+				}
 				return c.String(http.StatusUnauthorized, "Sign in to view Markdown")
 			}
 			if !enabled {
+				if wantsJSON(c) {
+					return refuse(c, http.StatusNotFound, "Markdown documents unavailable")
+				}
 				return c.String(http.StatusNotFound, "Markdown documents unavailable")
 			}
 			file := c.QueryParam("file")
 			doc, err := docs.Read(c.Request().Context(), file)
 			if err != nil {
+				if wantsJSON(c) {
+					return refuse(c, http.StatusNotFound, "Markdown file unavailable")
+				}
 				return c.String(http.StatusNotFound, "Markdown file unavailable")
 			}
 			taskSys := taskSystemIndex(watcher.Snapshot())
@@ -220,7 +229,13 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 			}
 			if !canViewDocument(doc, perms, taskSys) {
 				if strings.HasPrefix(doc.Path, "tasks/") {
+					if wantsJSON(c) {
+						return refuse(c, http.StatusNotFound, "Markdown file unavailable")
+					}
 					return c.String(http.StatusNotFound, "Markdown file unavailable")
+				}
+				if wantsJSON(c) {
+					return refuse(c, http.StatusForbidden, "You do not have permission to view this file")
 				}
 				return c.String(http.StatusForbidden, "You do not have permission to view this file")
 			}
@@ -232,13 +247,22 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 	e.POST("/admin/preview/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
 		if !ok {
+			if wantsJSON(c) {
+				return refuse(c, http.StatusUnauthorized, "Your session expired. Sign in again in another tab; your draft is kept.")
+			}
 			return c.String(http.StatusUnauthorized, "Your session expired. Sign in again in another tab; your draft is kept.")
 		}
 		if !enabled || !perms.CanEditInstructions() {
+			if wantsJSON(c) {
+				return refuse(c, http.StatusForbidden, "You do not have permission to edit instructions.")
+			}
 			return c.String(http.StatusForbidden, "You do not have permission to edit instructions.")
 		}
 		content := c.FormValue("content")
 		if len(content) > 1<<20 {
+			if wantsJSON(c) {
+				return refuse(c, http.StatusRequestEntityTooLarge, "Markdown exceeds 1 MiB")
+			}
 			return c.String(http.StatusRequestEntityTooLarge, "Markdown exceeds 1 MiB")
 		}
 		var b bytes.Buffer
@@ -253,7 +277,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 		perms, _, _, ok := authenticateRequest(c, store)
 		fail := func(status int, message string) error {
 			if jsonMode {
-				return c.JSON(status, map[string]string{"error": message})
+				return refuse(c, status, message)
 			}
 			p := adminBase()
 			p.Authenticated = ok

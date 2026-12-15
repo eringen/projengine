@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -31,5 +32,23 @@ func TestOpenedChecksVersionAndAccount(t *testing.T) {
 	_, body := first.get("/?view=list&q=" + url.QueryEscape(task.Title))
 	if strings.Contains(body, "class=\"unread\"") {
 		t.Fatal("read task marked unread")
+	}
+}
+
+func TestStructuredRefusal(t *testing.T) {
+	base, _, _, _, stop := startTeamFixture(t)
+	defer stop()
+	session := newTestSession(t, base)
+	session.login("admin", "admin-password-long-enough-123")
+	session.get("/")
+	status, body := session.postJSON("/api/tasks/", url.Values{})
+	var fields map[string]string
+	if status < 400 || json.Unmarshal([]byte(body), &fields) != nil {
+		t.Fatal(status, body)
+	}
+	for _, k := range []string{"error", "code", "boundary", "whoCanAct", "nextStep"} {
+		if fields[k] == "" {
+			t.Fatal(k, body)
+		}
 	}
 }
