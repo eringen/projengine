@@ -291,6 +291,11 @@
       query.set('view', 'board');
       query.set('claimable', '1');
     }
+    if (query.get('state')?.startsWith('attention-')) {
+      query.set('attention', query.get('state').slice('attention-'.length));
+      query.delete('state');
+      query.set('view', 'board');
+    }
     const qs = query.toString();
     history.replaceState({}, '', qs ? '/?' + qs : '/');
     refresh(workspace, { force: true }).catch(() => {});
@@ -421,6 +426,43 @@
     return { field: el('div', { className: 'field-control' }, [input, datalist]), input };
   }
 
+  function taskMetadata(task = {}) {
+    const fields = [
+      ['priority', 'Priority', ['normal', 'low', 'high', 'urgent']],
+      ['mode', 'Work mode', ['execute', 'plan', 'research']],
+      ['parent', 'Parent task ID'],
+      ['tags', 'Tags', null, 'docs, design'],
+      ['blocked_by', 'Prerequisite IDs', null, 'task-a, task-b'],
+      ['unblock_owner', 'Waiting on', null, 'Account username'],
+      ['unblock_action', 'Requested action', null, 'What should they do?'],
+      ['blocked_reason', 'Reason for the wait'],
+      ['blocked_since', 'Waiting since'],
+    ];
+    const controls = fields.map(([name, label, options, placeholder]) => {
+      const value = Array.isArray(task[name]) ? task[name].join(', ') : task[name] || '';
+      const props = { id: 'metadata-' + name, name, 'data-original': value, placeholder };
+      const control = options
+        ? el('select', props, ['', ...options].map(v => el('option', { value: v, selected: v === value, text: v || 'Unset' })))
+        : name === 'unblock_action'
+          ? el('textarea', { ...props, rows: 2, value, maxlength: 2000 })
+          : el('input', { ...props, type: name === 'blocked_since' ? 'date' : 'text', value });
+      return el('label', { for: props.id }, [el('span', { text: label }), control]);
+    });
+    const clear = el('button', { type: 'button', className: 'secondary-button', text: 'Clear manual wait', onClick: () => {
+      for (const name of ['unblock_owner', 'unblock_action', 'blocked_reason', 'blocked_since']) {
+        document.getElementById('metadata-' + name).value = '';
+      }
+      modalDirty = true;
+    }});
+    const details = el('details', { className: 'metadata-fields', open: !!(task.unblock_owner || task.blocked_by?.length) }, [
+      el('summary', { text: 'Priority, links and waits' }),
+      el('p', { className: 'muted', text: 'Use IDs from this project. A manual wait needs both a username and a requested action.' }),
+      el('div', { className: 'task-form-grid' }, [...controls, clear]),
+    ]);
+    details.addEventListener('change', () => { modalDirty = true; });
+    return details;
+  }
+
   function openCreateModal() {
     if (!modalHost) return;
     const content = workspace.querySelector('.workspace-content');
@@ -457,6 +499,7 @@
         el('label', { for: 'create-task-system' }, [el('span', { text: 'Project / system' }), projectField]),
         el('label', { for: 'create-task-area' }, [el('span', { text: 'Area' }), areaField]),
       ]),
+      taskMetadata(),
       ...sectionFields,
       statusBox,
       el('div', { className: 'task-modal-actions' }, [cancelBtn, submitBtn]),
@@ -574,7 +617,8 @@
     const stateSelect = el('select', { id: 'edit-task-state', name: 'target_state', disabled: !data.canMove },
       stateOptions.map(st => el('option', { value: st, text: st, selected: st === targetState }))
     );
-    const ownerDefault = (targetState === 'active' && !origOwner) ? (data.actor || '') : origOwner;
+    const ownerDefault = targetState === 'ready' || targetState === 'inbox' ? '' :
+      (targetState === 'active' && !origOwner) ? (data.actor || '') : origOwner;
     const ownerInput = el('input', {
       id: 'edit-task-owner', name: 'owner', type: 'text', value: ownerDefault,
       placeholder: 'Unassigned',
@@ -583,6 +627,7 @@
 
     stateSelect.addEventListener('change', () => {
       modalDirty = true;
+      if (stateSelect.value === 'ready' || stateSelect.value === 'inbox') ownerInput.value = '';
       if (stateSelect.value === 'active' && !ownerInput.value.trim()) {
         ownerInput.value = data.actor || '';
       }
@@ -600,7 +645,7 @@
       ]);
     });
 
-    const submitBtn = el('button', { type: 'submit', className: 'primary-button', text: 'Save task' });
+    const submitBtn = el('button', { type: 'submit', className: 'primary-button', text: options.handoff ? 'Save handoff and release claim' : 'Save task' });
     const reloadBtn = el('button', {
       type: 'button', className: 'secondary-button', text: 'Reload latest', hidden: true,
       onClick: () => openEditModal(taskID),
@@ -618,6 +663,7 @@
         el('label', { for: 'edit-task-state' }, [el('span', { text: 'State' }), stateSelect]),
         el('label', { for: 'edit-task-owner' }, [el('span', { text: 'Owner' }), ownerInput]),
       ]),
+      taskMetadata(task),
       ...sectionFields,
       statusBox,
       el('div', { className: 'task-modal-actions' }, [reloadBtn, cancelBtn, submitBtn]),
@@ -636,6 +682,9 @@
       try {
         const params = new URLSearchParams();
         params.set('id', task.id);
+        for (const field of form.querySelectorAll('[data-original]')) {
+          if (field.value !== field.dataset.original) params.set(field.name, field.value);
+        }
         params.set('expected_state', data.state);
         params.set('expected_revision', data.revision);
         params.set('target_state', stateSelect.disabled ? data.state : stateSelect.value);
@@ -697,7 +746,12 @@
     ]);
 
     modalHost.replaceChildren(overlay);
-    titleInput.focus({ preventScroll: true });
+    if (options.handoff) {
+      sectionInputs.Handoff.focus();
+      sectionInputs.Handoff.scrollIntoView({block: 'center'});
+    } else {
+      titleInput.focus({ preventScroll: true });
+    }
   }
 
   function showSaveResult(payload, message) {
@@ -832,6 +886,11 @@
     if (createBtn) {
       event.preventDefault();
       openCreateModal();
+      return;
+    }
+    const release = event.target.closest('[data-release-edit]');
+    if (release) {
+      openEditModal(release.dataset.releaseEdit, { targetState: 'ready', handoff: true });
       return;
     }
     const editBtn = event.target.closest('[data-open-edit]');

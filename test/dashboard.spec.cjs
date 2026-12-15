@@ -1230,3 +1230,49 @@ test('Ready to start keeps search and task selection through history, reload and
    await fs.rm(file(state,id),{force:true});
  }
 });
+
+test('release with handoff, shared attention and manual wait clearing',async({page,context})=>{
+ const file=(state,id)=>path.join(dir,'tasks',state,id+'.md');
+ const other=await context.newPage();
+ await fs.writeFile(file('active','guide'),task('guide','Guide','admin','help'));
+ await fs.writeFile(file('ready','lookup'),task('lookup','Lookup','','help'));
+ try {
+  await loginAs(page);
+  await other.goto(base+'/?view=board&attention=mine');
+  await page.goto(base+'/?view=board&task=guide');
+  await page.locator('[data-release-edit]').click();
+  await expect(page.locator('#edit-sec-handoff')).toBeFocused();
+  await page.locator('#edit-sec-handoff').fill('Parked to make room');
+  await page.locator('.metadata-fields summary').click();
+  await page.locator('#metadata-blocked_by').fill('lookup');
+  await page.locator('#metadata-priority').selectOption('high');
+  await page.locator('#metadata-unblock_owner').fill('admin');
+  await page.locator('#metadata-unblock_action').fill('Review draft');
+  await page.getByRole('button',{name:'Save handoff and release claim'}).click();
+  const row=other.locator('.queue-row[data-task-id="guide"]');
+  await expect(row).toContainText('Waiting for lookup');
+  await expect(row).toContainText('Review draft');
+  await expect(other.locator('.queue-tabs [aria-current] span')).toHaveText('1');
+  const saved=await fs.readFile(file('ready','guide'),'utf8');
+  expect(saved).toContain('owner: ""');
+  expect(saved).toContain('Parked to make room');
+  await page.goto(base+'/?view=board&claimable=1');
+  await expect(page.locator('.queue-row[data-task-id="lookup"]')).toHaveCount(1);
+  await expect(page.locator('.queue-row[data-task-id="guide"]')).toHaveCount(0);
+  await fs.rename(file('ready','lookup'),file('done','lookup'));
+  await expect(row).not.toContainText('Waiting for lookup');
+  await expect(row).toContainText('Review draft');
+  await row.locator('a').click();
+  await other.locator('[data-open-edit]').click();
+  await other.getByRole('button',{name:'Clear manual wait'}).click();
+  await other.getByRole('button',{name:'Save task'}).click();
+  await expect(page.locator('.queue-row[data-task-id="guide"]')).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  await fs.rename(file('done','lookup'),file('inbox','lookup'));
+  await expect(page.locator('.queue-row[data-task-id="guide"]')).toHaveCount(0);
+  await expect(other.locator('.queue-tabs a').filter({hasText:'Attention'}).locator('span')).toHaveText('1');
+ } finally {
+  await other.close();
+  for (const state of ['inbox','ready','active','done']) for (const id of ['guide','lookup']) await fs.rm(file(state,id),{force:true});
+ }
+});

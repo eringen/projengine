@@ -1858,3 +1858,29 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 @media (max-width: 680px) {
   .queue-row > a { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
+
+.queue-tabs, .task-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.queue-tabs { margin-bottom: 12px; }
+.queue-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+}
+.queue-tabs a:hover { background: var(--surface-hover); }
+.queue-tabs a[aria-current] { border-color: var(--accent-soft-border); color: var(--accent-text); background: var(--accent-soft-bg); }
+.queue-tabs a span { color: var(--ink); background: var(--surface-elevated); padding: 2px 5px; }
+.task-chips { margin: 8px 0; overflow-wrap: anywhere; }
+.task-chips .pill { max-width: 100%; white-space: normal; }
+.pill.urgent, .pill.high { background: var(--pill-active-bg); color: var(--pill-active-text); }
+.linked-task { display: block; padding: 6px 0; overflow-wrap: anywhere; }
+.metadata-fields { padding: 12px; border: 1px solid var(--line); background: var(--surface-subtle); }
+.metadata-fields summary { font-weight: 600; font-size: 13px; cursor: pointer; color: var(--accent-text); }
+.metadata-fields p { margin: 10px 0; }
+.metadata-fields button { align-self: end; }
+.task-form-grid > label { min-width: 0; }
