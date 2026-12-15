@@ -70,7 +70,7 @@ type Page struct {
 	Active, Ready, Done               int
 	Claimable                         bool
 	Attention                         string
-	Waits                             map[string]Wait
+	Waits                             map[string]*Wait
 	ForYou                            int
 	CanStart                          int
 	ClaimReasons                      map[string]string
@@ -133,9 +133,9 @@ func (p Page) claimReason(t workspace.Task, activeID string) string {
 		return "Move permission required"
 	case p.Publish.CheckoutBehind:
 		return checkoutConflict
-	case p.Waits[t.ID].Manual != "":
+	case p.Waits[t.ID] != nil && p.Waits[t.ID].Manual != "":
 		return "Clear the manual wait first"
-	case p.Waits[t.ID].Message != "":
+	case p.Waits[t.ID] != nil && p.Waits[t.ID].Message != "":
 		return p.Waits[t.ID].Message
 	case activeID != "":
 		return "Project busy · " + activeID
@@ -187,7 +187,7 @@ func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snap
 	return out
 }
 
-func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]Wait) Page {
+func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]*Wait) Page {
 	filtered := filterSnapshot(s, perms)
 	p := Page{
 		User:          perms.User,

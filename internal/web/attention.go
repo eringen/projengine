@@ -15,16 +15,16 @@ type Wait struct {
 	Mine    bool
 }
 
-func taskWaits(ctx context.Context, store *auth.Store, tasks []workspace.Task, viewer string) map[string]Wait {
+func taskWaits(ctx context.Context, store *auth.Store, tasks []workspace.Task, viewer string) map[string]*Wait {
 	index := workspace.IndexTasks(tasks)
 	accounts := map[string]auth.Permissions{}
-	waits := map[string]Wait{}
+	waits := map[string]*Wait{}
 	for _, t := range tasks {
 		if t.State == "done" {
 			continue
 		}
 		pending, err := index.Unfinished(t)
-		w := Wait{Pending: pending}
+		w := &Wait{Pending: pending}
 		if err != nil {
 			w.Message = "Check prerequisite links"
 		} else if len(pending) > 0 {
