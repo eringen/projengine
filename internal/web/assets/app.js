@@ -116,6 +116,10 @@
   function sync() {
     const content = workspace.querySelector('.workspace-content');
     if (!content) return;
+    if (content.dataset.profile !== document.body.dataset.profile) {
+      handleAuthExpired();
+      return;
+    }
     document.querySelectorAll('[data-view][href]').forEach(link => {
       const active = link.dataset.view === content.dataset.view;
       link.classList.toggle('selected', active);
@@ -541,8 +545,13 @@
     });
   }
 
-  function openCreateModal() {
-    if (!modalHost) return;
+  async function openCreateModal() {
+    if (!modalHost || modalOpen || authExpired) return;
+    // Recheck live edit access before restoring private create text.
+    if (stored('trusted',false) && stored('draft:new',null)) {
+      try {await refresh(workspace,{force:true});} catch {return;}
+      if (authExpired || modalOpen || !workspace.querySelector('[data-open-create]')) return;
+    }
     const content = workspace.querySelector('.workspace-content');
     const isAdmin = content && content.dataset.isAdmin === 'true';
     const projects = (content?.dataset.editableProjects || '').split(',').filter(Boolean);
@@ -636,7 +645,7 @@
   }
 
   async function openEditModal(taskID, options = {}) {
-    if (!modalHost || !taskID) return;
+    if (!modalHost || !taskID || authExpired) return;
     modalReturnFocus = document.activeElement;
     modalOpen = true;
     modalDirty = false;
@@ -662,6 +671,11 @@
       if (!resp.ok) {
         closeTaskModal();
         showFeedback(data?.error || 'Could not load task for editing.', true);
+        return;
+      }
+      if (data.profile !== document.body.dataset.profile) {
+        closeTaskModal();
+        handleAuthExpired();
         return;
       }
       if (!data.canEdit) {

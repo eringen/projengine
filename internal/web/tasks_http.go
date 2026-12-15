@@ -328,6 +328,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			"tasksWritable":      docs.TasksWritable(),
 			"canEdit":            docs.TasksWritable() && perms.CanEditTasks(rec.Task.System),
 			"canMove":            docs.TasksWritable() && perms.CanMoveTasks(rec.Task.System) && (rec.State != "active" || perms.CanTransferActiveClaim(rec.Task.Owner)),
+			"profile":            deviceScope(docs, perms.User),
 			"canTransferOwner":   perms.User.IsAdmin,
 			"allowedTransitions": transitions,
 			"editableProjects":   perms.EditableProjects(knownProjects),

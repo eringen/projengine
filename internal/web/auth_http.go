@@ -249,7 +249,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *worksp
 	reply := func(c echo.Context, status int, notice, errMsg string, extra map[string]any) error {
 		if errMsg == "" && status < 400 {
 			actor, _ := c.Get("adminActor").(string)
-			audit(c, store, auth.Event{Actor: actor, Action: "admin", Detail: strings.Trim(c.Request().URL.Path, "/")})
+			audit(c, store, auth.Event{Actor: actor, Action: "admin", Detail: notice})
 		}
 		if wantsJSON(c) {
 			if errMsg != "" {

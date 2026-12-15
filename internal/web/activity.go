@@ -28,13 +28,13 @@ type Bar struct {
 	X, Y, Width     int
 }
 
-func activity(c echo.Context, w *workspace.Watcher, store *auth.Store, p *Page, export bool) error {
+func activity(c echo.Context, w *workspace.Watcher, store *auth.Store, p *Page, revision string, export bool) error {
 	ctx := c.Request().Context()
 	a := Activity{Days: 7}
 	if p.Options.Get("days") == "30" {
 		a.Days = 30
 	}
-	changes, err := w.History(ctx, p.Snapshot.PublishedCommit, p.Perms.CanViewProject)
+	changes, err := w.History(ctx, revision, p.Perms.CanViewProject)
 	if err != nil {
 		a.Warning = "Git history is unavailable or exceeds the read limit."
 	}
@@ -83,7 +83,7 @@ func activity(c echo.Context, w *workspace.Watcher, store *auth.Store, p *Page, 
 	slices.SortStableFunc(a.Events, func(x, y auth.Event) int { return y.At.Compare(x.At) })
 	if !export {
 		n, _ := strconv.Atoi(p.Options.Get("page"))
-		if n < 1 || n > 1+len(a.Events)/40 {
+		if n < 1 || n > 1+max(0, len(a.Events)-1)/40 {
 			n = 1
 		}
 		start := (n - 1) * 40
@@ -180,8 +180,9 @@ func mountExport(e *echo.Echo, w *workspace.Watcher, store *auth.Store) {
 			return refuse(c, 401, "Sign in required")
 		}
 		v := c.QueryParams()
-		p := Page{Options: viewOptions(v), System: v.Get("project"), Perms: perms, Snapshot: filterSnapshot(w.Snapshot(), perms)}
-		if err := activity(c, w, store, &p, true); err != nil {
+		snapshot := w.Snapshot()
+		p := Page{Options: viewOptions(v), System: v.Get("project"), Perms: perms, Snapshot: filterSnapshot(snapshot, perms)}
+		if err := activity(c, w, store, &p, snapshot.PublishedCommit, true); err != nil {
 			return refuse(c, 500, "Activity unavailable")
 		}
 		if err := audit(c, store, auth.Event{Actor: perms.User.Username, Action: "export", Detail: "Activity CSV"}); err != nil {

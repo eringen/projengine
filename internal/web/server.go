@@ -196,6 +196,11 @@ func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snap
 	}
 	// Do not expose global Git commit subjects to users with restricted project visibility.
 	out.Commits = []workspace.Commit{}
+	out.PublishedCommit = ""
+	// Parser warnings may contain paths or identifiers from other projects.
+	if len(out.Warnings) > 0 {
+		out.Warnings = []string{"Workspace warnings are available to an administrator."}
+	}
 	return out
 }
 
@@ -552,7 +557,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			p.DeviceScope = deviceScope(docs, p.User)
 			p.Opened, _ = store.Opened(c.Request().Context(), p.User.ID)
 			if p.View == "activity" {
-				if err := activity(c, w, store, &p, false); err != nil {
+				if err := activity(c, w, store, &p, snapshot.PublishedCommit, false); err != nil {
 					return err
 				}
 			}
