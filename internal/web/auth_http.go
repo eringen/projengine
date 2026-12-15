@@ -242,10 +242,15 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *worksp
 			}
 			return auth.Permissions{}, false
 		}
+		c.Set("adminActor", perms.User.Username)
 		return perms, true
 	}
 
 	reply := func(c echo.Context, status int, notice, errMsg string, extra map[string]any) error {
+		if errMsg == "" && status < 400 {
+			actor, _ := c.Get("adminActor").(string)
+			audit(c, store, auth.Event{Actor: actor, Action: "admin", Detail: strings.Trim(c.Request().URL.Path, "/")})
+		}
 		if wantsJSON(c) {
 			if errMsg != "" {
 				return refuse(c, status, errMsg)

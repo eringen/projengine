@@ -261,6 +261,18 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 		return docs.AutoPublisher(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", liveAuthorizer(c, token))
 	}
 	saved := func(c echo.Context, code int, rec workspace.TaskRecord, perms auth.Permissions) error {
+		action := "edit"
+		if code == http.StatusCreated {
+			action = "create"
+		} else if rec.State != c.FormValue("expected_state") {
+			action = "move"
+		}
+		event := auth.Event{Actor: perms.User.Username, Action: action, Project: rec.Task.System, Task: rec.Task.ID, Detail: rec.State}
+		audit(c, store, event)
+		if rec.PublishedCommit != "" {
+			event.Action = "publish"
+			audit(c, store, event)
+		}
 		watcher.Refresh(c.Request().Context())
 		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		result := map[string]any{
@@ -463,6 +475,9 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return refuse(c, taskErrorStatus(err), err.Error())
 		}
 		watcher.Refresh(c.Request().Context())
+		for _, project := range res.Systems {
+			audit(c, store, auth.Event{Actor: perms.User.Username, Action: "publish", Project: project})
+		}
 		hub.NotifyPublish(res.Systems, res.HasUnknown && len(res.Systems) == 0)
 		pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), watcher.Published), perms)
 		return c.JSON(http.StatusOK, map[string]any{

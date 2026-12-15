@@ -332,6 +332,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 			}
 			return fail(status, err.Error())
 		}
+		audit(c, store, auth.Event{Actor: perms.User.Username, Action: "instructions", Detail: doc.Path})
 		_ = hub // Guidance edits do not alter tasks; notify no task-only viewers unnecessarily.
 		if jsonMode {
 			return c.JSON(http.StatusOK, map[string]string{"revision": doc.Revision, "message": "Saved to Workspace. Previous version backed up."})
