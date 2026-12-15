@@ -121,7 +121,7 @@ func (p *Published) Read(ctx context.Context) (Snapshot, error) {
 // readTaskTree also accepts the immutable tree of a proposed local commit.
 func (p *Published) readTaskTree(ctx context.Context, commit string, snap Snapshot) (Snapshot, error) {
 	// Pin every read to the resolved commit, even if another push arrives now.
-	tree, err := p.git(ctx, 2<<20, "", "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit, "--", "tasks")
+	tree, err := p.git(ctx, 2<<20, "", "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit, "--", "tasks", directoryFile)
 	if err != nil {
 		return snap, err
 	}
@@ -140,6 +140,18 @@ func (p *Published) readTaskTree(ctx context.Context, commit string, snap Snapsh
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 4 || !objectID.MatchString(fields[2]) {
 			return snap, errors.New("published task tree is invalid")
+		}
+		if name == directoryFile {
+			var data []byte
+			size, e := strconv.Atoi(fields[3])
+			if e == nil && size <= maxDirectoryBytes && (fields[0] == "100644" || fields[0] == "100755") && fields[1] == "blob" {
+				data, err = p.git(ctx, maxDirectoryBytes, "", "cat-file", "blob", fields[2])
+				if err != nil {
+					return snap, err
+				}
+			}
+			snap.setDirectory(data)
+			continue
 		}
 		parts := strings.Split(name, "/")
 		validState := false

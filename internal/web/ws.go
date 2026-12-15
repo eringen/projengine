@@ -121,7 +121,7 @@ func enqueue(c *wsClient, payload []byte) {
 
 func changedSystems(prev, next workspace.Snapshot) (systems map[string]bool, commitsChanged bool, global bool) {
 	systems = map[string]bool{}
-	if prev.Available != next.Available || prev.SyncState != next.SyncState || prev.Source != next.Source || prev.CheckoutBehind != next.CheckoutBehind {
+	if prev.DirectoryRevision() != next.DirectoryRevision() || prev.Available != next.Available || prev.SyncState != next.SyncState || prev.Source != next.Source || prev.CheckoutBehind != next.CheckoutBehind {
 		global = true
 	}
 	if len(prev.Commits) != len(next.Commits) {

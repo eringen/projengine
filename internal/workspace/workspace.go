@@ -48,19 +48,20 @@ type Commit struct {
 }
 
 type Snapshot struct {
-	Tasks             []Task    `json:"tasks"`
-	Commits           []Commit  `json:"commits"`
-	Warnings          []string  `json:"warnings"`
-	CheckedAt         time.Time `json:"checkedAt"`
-	LastSuccess       time.Time `json:"lastSuccess"`
-	Revision          string    `json:"revision"`
-	Available         bool      `json:"available"`
-	GitAvailable      bool      `json:"gitAvailable"`
-	SyncState         string    `json:"syncState,omitempty"`
-	Source            string    `json:"source"`
-	PublishedCommit   string    `json:"publishedCommit,omitempty"`
-	CheckoutBehind    bool      `json:"-"`
-	CheckoutSyncState string    `json:"checkoutSyncState,omitempty"`
+	Directory         *Directory `json:"-"`
+	Tasks             []Task     `json:"tasks"`
+	Commits           []Commit   `json:"commits"`
+	Warnings          []string   `json:"warnings"`
+	CheckedAt         time.Time  `json:"checkedAt"`
+	LastSuccess       time.Time  `json:"lastSuccess"`
+	Revision          string     `json:"revision"`
+	Available         bool       `json:"available"`
+	GitAvailable      bool       `json:"gitAvailable"`
+	SyncState         string     `json:"syncState,omitempty"`
+	Source            string     `json:"source"`
+	PublishedCommit   string     `json:"publishedCommit,omitempty"`
+	CheckoutBehind    bool       `json:"-"`
+	CheckoutSyncState string     `json:"checkoutSyncState,omitempty"`
 }
 
 func Parse(data []byte, state, name string) (Task, error) {
@@ -152,6 +153,7 @@ func Read(path string) (Snapshot, error) {
 		return snapshot, errors.New("workspace directory is unavailable")
 	}
 	defer root.Close()
+	snapshot.loadDirectory(root)
 	info, err := root.Lstat("tasks")
 	if err != nil || !info.IsDir() {
 		return snapshot, errors.New("tasks directory is unavailable or is not a directory")
@@ -360,7 +362,8 @@ func (w *Watcher) Refresh(ctx context.Context) {
 		SyncState       string
 		Source          string
 		PublishedCommit string
-	}{fresh.Tasks, fresh.Commits, fresh.Warnings, fresh.Available, fresh.SyncState, fresh.Source, fresh.PublishedCommit})
+		Directory       string
+	}{fresh.Tasks, fresh.Commits, fresh.Warnings, fresh.Available, fresh.SyncState, fresh.Source, fresh.PublishedCommit, fresh.DirectoryRevision()})
 	sum := sha256.Sum256(encoded)
 	fresh.Revision = hex.EncodeToString(sum[:8])
 	w.mu.Lock()
