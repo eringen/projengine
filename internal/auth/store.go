@@ -262,6 +262,11 @@ CREATE TABLE IF NOT EXISTS audit (
   principal TEXT NOT NULL, action TEXT NOT NULL, project TEXT NOT NULL,
   task TEXT NOT NULL, detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS follows (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  workspace TEXT NOT NULL, subject TEXT NOT NULL,
+  PRIMARY KEY(user_id,workspace,subject)
+);
 CREATE TABLE IF NOT EXISTS task_reads (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   task TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(user_id,task)

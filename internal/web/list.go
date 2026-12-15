@@ -81,9 +81,9 @@ func (p *Page) makeList() {
 		key := t.State
 		switch by {
 		case "project":
-			key = t.System
+			key = p.ProjectFor(t.System).Label
 		case "owner":
-			key = cmp.Or(t.Owner, "Unassigned")
+			key = cmp.Or(p.OwnerFor(t.Owner).Label, "Unassigned")
 		case "parent":
 			key = "Task trees"
 		case "none":

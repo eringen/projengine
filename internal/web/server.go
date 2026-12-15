@@ -41,11 +41,13 @@ type Config struct {
 }
 
 type Project struct {
+	Subject
 	Name                string
 	Total, Active, Done int
 	Percent             int
 }
 type Owner struct {
+	Subject
 	Name  string
 	Count int
 }
@@ -54,6 +56,10 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	directory                         discovery
+	Collection, Assignee              string
+	FollowingUnread                   int
+	OnlyUnread                        bool
 	APITokens                         bool
 	Keys                              []auth.Token
 	Artifacts, Outputs                []Artifact
@@ -94,6 +100,15 @@ type Page struct {
 
 func (p Page) Link(values ...string) string {
 	q := viewOptions(p.Options)
+	if p.Collection != "" {
+		q.Set("collection", p.Collection)
+	}
+	if p.Assignee != "" {
+		q.Set("assignee", p.Assignee)
+	}
+	if p.OnlyUnread {
+		q.Set("unread", "1")
+	}
 	if p.View != "overview" {
 		q.Set("view", p.View)
 	}
@@ -121,6 +136,9 @@ func (p Page) Link(values ...string) string {
 		} else {
 			q.Set(values[i], values[i+1])
 		}
+	}
+	if q.Get("view") != "following" {
+		q.Del("unread")
 	}
 	if q.Get("state") != "" || q.Get("view") != "board" {
 		q.Del("claimable")
@@ -214,7 +232,12 @@ func matchesSearch(t workspace.Task, query string) bool {
 }
 
 func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]*Wait) Page {
+	return buildPage(filtered, q, perms, pub, waits, discover(filtered, nil, nil))
+}
+func buildPage(filtered workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]*Wait, d discovery) Page {
 	p := Page{
+		directory: d, Opened: d.opened, Collection: q.Get("collection"), Assignee: q.Get("assignee"),
+		OnlyUnread:    q.Get("view") == "following" && q.Get("unread") == "1",
 		User:          perms.User,
 		Publish:       pub,
 		TasksWritable: pub.TasksWritable,
@@ -241,11 +264,12 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 	}
 	switch p.View {
-	case "keys", "board", "list", "deliverables", "projects", "activity", "workflow":
+	case "keys", "following", "board", "list", "deliverables", "projects", "activity", "workflow":
 	default:
 		p.View = "overview"
 	}
 	if p.View == "workflow" {
+		p.Collection, p.Assignee = "", ""
 		p.Query = ""
 		p.System = ""
 		p.Owner = ""
@@ -254,6 +278,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 	groups := map[string]*Project{}
 	owners := map[string]int{}
 	knownProjects := []string{}
+	seen := map[string]bool{}
 	// Occupancy comes from the entire visible snapshot, even if search hides the owner.
 	active := make(map[string]string)
 	for _, t := range filtered.Tasks {
@@ -267,11 +292,16 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 	query := strings.ToLower(p.Query)
 	matchingReady, movableReady := 0, 0
 	for _, t := range filtered.Tasks {
-		if groups[t.System] == nil {
-			groups[t.System] = &Project{Name: t.System}
+		project, owner := p.ProjectFor(t.System), p.OwnerFor(t.Owner)
+		if !seen[t.System] {
 			knownProjects = append(knownProjects, t.System)
+			seen[t.System] = true
 		}
-		g := groups[t.System]
+		g := groups[project.Key]
+		if g == nil {
+			g = &Project{Name: project.Label, Subject: project}
+			groups[project.Key] = g
+		}
 		g.Total++
 		switch t.State {
 		case "active":
@@ -290,19 +320,28 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 			g.Done++
 		}
 		if t.Owner != "" {
-			owners[t.Owner] += 0
+			owners[owner.Key] += 0
 			if t.State == "active" {
-				owners[t.Owner]++
+				owners[owner.Key]++
 			}
 		}
 		if t.ID == q.Get("task") {
 			copy := t
 			p.Detail = &copy
 		}
-		if p.System != "" && t.System != p.System || p.Owner != "" && t.Owner != p.Owner || p.State != "" && t.State != p.State {
+		if project.Following || owner.Following {
+			if p.Unread(t) {
+				p.FollowingUnread++
+			} else if p.OnlyUnread {
+				continue
+			}
+		} else if p.View == "following" {
 			continue
 		}
-		if !p.matchesOptions(t, now) || query != "" && !matchesSearch(t, query) {
+		if !p.MatchesProject(t.System) || p.Assignee != "" && owner.Key != "assignee:"+p.Assignee || p.Owner != "" && t.Owner != p.Owner || p.State != "" && t.State != p.State {
+			continue
+		}
+		if !p.matchesOptions(t, now) || query != "" && !p.matchesNames(t, query) {
 			continue
 		}
 		if p.Attention != "" {
@@ -354,8 +393,9 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 		return a.Name < b.Name
 	})
-	for name, count := range owners {
-		p.Owners = append(p.Owners, Owner{name, count})
+	for key, count := range owners {
+		subject := d.subjects[key]
+		p.Owners = append(p.Owners, Owner{Subject: subject, Name: subject.Label, Count: count})
 	}
 	sort.Slice(p.Owners, func(i, j int) bool {
 		a, b := p.Owners[i], p.Owners[j]
@@ -381,6 +421,13 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 	}
 	p.Shown = len(p.Tasks)
+	if dir := filtered.Directory; dir != nil {
+		for id := range dir.Systems {
+			if !seen[id] && perms.CanEditTasks(id) {
+				knownProjects = append(knownProjects, id)
+			}
+		}
+	}
 	p.EditableProjects = perms.EditableProjects(knownProjects)
 	return p
 }
@@ -542,7 +589,11 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			pub := filterPublishStatus(docs.ViewStatus(c.Request().Context(), snapshot), perms)
 			visible := filterSnapshot(snapshot, perms)
 			waits := taskWaits(c.Request().Context(), store, visible.Tasks, perms.User.Username)
-			p := visiblePage(visible, c.QueryParams(), perms, pub, waits)
+			d, err := loadDiscovery(c.Request().Context(), store, docs, visible, perms.User)
+			if err != nil {
+				return err
+			}
+			p := buildPage(visible, c.QueryParams(), perms, pub, waits, d)
 			p.APITokens = tokens
 			if p.View == "keys" {
 				if !tokens {
@@ -555,7 +606,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 				p.Keys = keys
 			}
 			p.DeviceScope = deviceScope(docs, p.User)
-			p.Opened, _ = store.Opened(c.Request().Context(), p.User.ID)
+
 			if p.View == "activity" {
 				if err := activity(c, w, store, &p, snapshot.PublishedCommit, false); err != nil {
 					return err
@@ -602,6 +653,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 		return c.JSON(200, entries)
 	})
 	e.GET("/api/ws/", hub.Handle(publicOrigin))
+	mountFollows(e, w, docs, store, hub)
 	e.POST("/api/opened/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
 		if !ok {
@@ -686,7 +738,7 @@ func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) ec
 	paths := map[string]bool{
 		"/": true, "/login/": true, "/logout/": true,
 		"/api/view/": true, "/api/templates/": true, "/api/snapshot/": true, "/api/ws/": true,
-		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
+		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/follows/": true, "/api/activity.csv/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true,
 		"/admin/":            true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
@@ -702,7 +754,7 @@ func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) ec
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
 		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
-		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
+		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/follows/": true, "/api/activity.csv/": true,
 	}
 	if len(agent) > 0 && agent[0] != nil {
 		paths["/api/keys/"], postOnly["/api/keys/"] = true, true

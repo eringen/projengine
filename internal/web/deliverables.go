@@ -60,7 +60,7 @@ func (p *Page) shelf(ctx context.Context, docs *workspace.Documents) {
 			}
 			link := "/admin/?section=" + d.Section + "&file=" + url.QueryEscape(d.Path)
 			links[d.Path] = link
-			if p.View == "deliverables" && stack == "" && p.System == "" && (kind == "" || kind == "record") && (strings.HasPrefix(d.Path, "systems/") || strings.HasPrefix(d.Path, "handoffs/") || strings.HasPrefix(d.Path, "history/")) {
+			if p.View == "deliverables" && stack == "" && p.System == "" && p.Collection == "" && (kind == "" || kind == "record") && (strings.HasPrefix(d.Path, "systems/") || strings.HasPrefix(d.Path, "handoffs/") || strings.HasPrefix(d.Path, "history/")) {
 				p.Artifacts = append(p.Artifacts, Artifact{Kind: "record", Label: d.Path, URL: link, Section: d.Group})
 			}
 		}

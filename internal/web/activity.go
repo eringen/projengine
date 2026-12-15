@@ -73,7 +73,7 @@ func activity(c echo.Context, w *workspace.Watcher, store *auth.Store, p *Page, 
 	for _, e := range events {
 		day := e.At.Format(time.DateOnly)
 		v := p.Options
-		if p.System != "" && e.Project != p.System || v.Get("action") != "" && e.Action != v.Get("action") ||
+		if !p.MatchesProject(e.Project) || v.Get("action") != "" && e.Action != v.Get("action") ||
 			day < v.Get("from") || v.Get("to") != "" && day > v.Get("to") ||
 			!strings.Contains(strings.ToLower(e.Actor+" "+e.OnBehalfOf), strings.ToLower(v.Get("actor"))) {
 			continue
@@ -122,9 +122,9 @@ func (a *Activity) timeline(changes []workspace.TaskChange, p *Page, now time.Ti
 		if until.Before(s.at) {
 			return
 		}
-		lane := s.owner
+		lane := p.OwnerFor(s.owner).Label
 		if p.Options.Get("lane") == "project" {
-			lane = project
+			lane = p.ProjectFor(project).Label
 		}
 		x := int(800 * s.at.Sub(start) / window)
 		width := max(3, int(800*until.Sub(s.at)/window))
@@ -133,7 +133,7 @@ func (a *Activity) timeline(changes []workspace.TaskChange, p *Page, now time.Ti
 	}
 	for i := len(changes) - 1; i >= 0; i-- {
 		ch := changes[i]
-		if p.System != "" && ch.Project != p.System {
+		if !p.MatchesProject(ch.Project) {
 			continue
 		}
 		key := ch.Project + "/" + ch.ID
@@ -181,7 +181,7 @@ func mountExport(e *echo.Echo, w *workspace.Watcher, store *auth.Store) {
 		}
 		v := c.QueryParams()
 		snapshot := w.Snapshot()
-		p := Page{Options: viewOptions(v), System: v.Get("project"), Perms: perms, Snapshot: filterSnapshot(snapshot, perms)}
+		p := Page{Options: viewOptions(v), System: v.Get("project"), Collection: v.Get("collection"), Perms: perms, Snapshot: filterSnapshot(snapshot, perms)}
 		if err := activity(c, w, store, &p, snapshot.PublishedCommit, true); err != nil {
 			return refuse(c, 500, "Activity unavailable")
 		}
@@ -214,6 +214,9 @@ func (p Page) ExportURL() string {
 		if s := p.Options.Get(k); s != "" {
 			q.Set(k, s)
 		}
+	}
+	if p.Collection != "" {
+		q.Set("collection", p.Collection)
 	}
 	if p.System != "" {
 		q.Set("project", p.System)

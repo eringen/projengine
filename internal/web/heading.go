@@ -24,7 +24,7 @@ func (h Heading) Text() string {
 }
 
 func (p Page) Heading() Heading {
-	h := Heading{View: map[string]string{"overview": "Overview", "board": "Task board", "list": "Task list", "activity": "Activity", "projects": "Projects", "workflow": "Workflow", "deliverables": "Deliverables", "keys": "API tokens"}[p.View]}
+	h := Heading{View: map[string]string{"following": "Following", "overview": "Overview", "board": "Task board", "list": "Task list", "activity": "Activity", "projects": "Projects", "workflow": "Workflow", "deliverables": "Deliverables", "keys": "API tokens"}[p.View]}
 	var filters []string
 	add := func(label, value string) {
 		if value != "" {
@@ -40,6 +40,15 @@ func (p Page) Heading() Heading {
 		return h
 	}
 	h.Project = p.System
+	if p.Collection != "" {
+		h.Project = p.SelectedProject().Label
+		if h.Project == "" {
+			h.Project = "Unavailable project"
+		}
+	}
+	if p.OnlyUnread {
+		add("", "Unread")
+	}
 	switch p.View {
 	case "activity":
 		if v.Get("tab") == "timeline" {
@@ -79,7 +88,15 @@ func (p Page) Heading() Heading {
 			}
 			add("", state)
 		}
-		add("Owner", p.Owner)
+		if p.Assignee != "" {
+			name := p.SelectedOwner().Label
+			if name == "" {
+				name = "Unavailable"
+			}
+			add("Assignee", name)
+		} else {
+			add("Owner", p.OwnerFor(p.Owner).Label)
+		}
 		if p.Query != "" {
 			add("Search", "“"+p.Query+"”")
 		}
