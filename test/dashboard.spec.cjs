@@ -486,6 +486,13 @@ test('move-only user claims via drag-and-drop and releases/completes via keyboar
   await expect(activeCard).toBeVisible({timeout:5000});
   await expect(activeCard).toContainText('mover');
 
+  // An editor adds a manual wait while this move-only user owns the slot.
+  const wait='unblock_owner: "mover"\nunblock_action: "Review the brief"\n';
+  const activeText=await fs.readFile(activeCardPath,'utf8');
+  await fs.writeFile(activeCardPath,activeText.replace('---\n','---\n'+wait));
+  await expect(activeCard).toContainText('Review the brief');
+  await expect(moverPage.locator('.queue-tabs a').filter({hasText:'For you'}).locator('span')).toHaveText('1');
+
   // 2. Open detail dialog -> NO Edit task button, release Active -> Ready via keyboard Enter on quick-move.
   await activeCard.click();
   await expect(moverPage.locator('.detail-panel')).toBeVisible();
@@ -495,6 +502,25 @@ test('move-only user claims via drag-and-drop and releases/completes via keyboar
   await moverPage.keyboard.press('Enter');
   await expect(moverPage.locator('[data-column-state="ready"] .task-card[data-task-id="move-only-card"]')).toBeVisible({timeout:5000});
   await expect(moverPage.locator('.detail-meta')).toContainText('Unassigned');
+
+  await expect(moverPage.locator('[data-release-edit]')).toHaveCount(0);
+  const parked=await fs.readFile(cardPath,'utf8');
+  expect(parked).toContain(wait);
+  const watch=await adminCtx.newPage();
+  await watch.goto(base+'/?view=board&attention=all');
+  const assigned=watch.locator('.queue-row[data-task-id="move-only-card"]');
+  await expect(assigned).toContainText('@mover');
+  await teamCard.getByRole('button',{name:'Remove mover'}).click();
+  await expect(assigned).toContainText('Unblock owner unavailable');
+  expect(await fs.readFile(cardPath,'utf8')).toBe(parked);
+  await teamCard.locator('select[name="user_id"]').selectOption(moverOpt);
+  await teamCard.getByRole('button',{name:'Add member'}).click();
+  await expect(assigned).toContainText('@mover');
+  await watch.close();
+  await moverPage.goto(base+'/?view=board&task=move-only-card');
+  await expect(moverPage.locator('[data-quick-move="active"]')).toBeDisabled();
+  await fs.writeFile(cardPath,parked.replace(wait,''));
+  await expect(moverPage.locator('[data-quick-move="active"]')).toBeEnabled();
 
   // 3. Re-claim Ready -> Active and complete Active -> Done via keyboard quick-move (owner retained).
   const toActive=moverPage.locator('.quick-move-btn[data-quick-move="active"]');
