@@ -336,14 +336,14 @@ func readRootFile(root *os.Root, name string) ([]byte, error) {
 	return buf, nil
 }
 
-func (d *Documents) PublishStatus(ctx context.Context, published *Published) PublishStatus {
+func (d *Documents) pendingStatus(ctx context.Context, published bool) PublishStatus {
 	st := PublishStatus{
-		PublishedMode: published != nil,
+		PublishedMode: published,
 		TasksWritable: d != nil && d.TasksWritable(),
 		PendingFiles:  []string{},
 		Changes:       []PendingTaskChange{},
 	}
-	if d == nil || published == nil {
+	if d == nil || !published {
 		return st
 	}
 	raw, err := runGitBytes(ctx, d.Workspace, "status", "--porcelain=v1", "-z", "-uall")
@@ -356,6 +356,23 @@ func (d *Documents) PublishStatus(ctx context.Context, published *Published) Pub
 			st.PendingCount = len(st.Changes)
 		}
 		st.CanPublish = !d.DisablePublish && st.TasksWritable && st.PendingCount > 0
+	}
+	return st
+}
+
+// ViewStatus uses the same checkout comparison as the visible snapshot.
+// Inspect pending files on each read because drafts can change without a push.
+func (d *Documents) ViewStatus(ctx context.Context, snapshot Snapshot) PublishStatus {
+	st := d.pendingStatus(ctx, snapshot.Source == "published")
+	st.CheckoutBehind = snapshot.CheckoutBehind
+	return st
+}
+
+// PublishStatus rechecks both refs for write and publication decisions.
+func (d *Documents) PublishStatus(ctx context.Context, published *Published) PublishStatus {
+	st := d.pendingStatus(ctx, published != nil)
+	if d == nil || published == nil {
+		return st
 	}
 	pubHead, err1 := runGit(ctx, published.repo, "rev-parse", "--verify", "--end-of-options", published.ref+"^{commit}")
 	chkHead, err2 := runGit(ctx, d.Workspace, "rev-parse", "--verify", "HEAD^{commit}")

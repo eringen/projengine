@@ -538,8 +538,8 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			if len(c.Request().URL.RawQuery) > 4096 {
 				return c.String(414, "Query too long")
 			}
-			pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
 			snapshot := w.Snapshot()
+			pub := filterPublishStatus(docs.ViewStatus(c.Request().Context(), snapshot), perms)
 			visible := filterSnapshot(snapshot, perms)
 			waits := taskWaits(c.Request().Context(), store, visible.Tasks, perms.User.Username)
 			p := visiblePage(visible, c.QueryParams(), perms, pub, waits)

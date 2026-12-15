@@ -23,3 +23,27 @@ func TestHistoryUsesBothRevisions(t *testing.T) {
 		t.Fatal(changes, err)
 	}
 }
+
+func TestViewStatusTracksCheckoutAndLocalDrafts(t *testing.T) {
+	writer, _, checkout, pub := publishedFixture(t)
+	w := NewWatcher(checkout)
+	w.Published = pub
+	d := Documents{Workspace: checkout}
+	w.Refresh(t.Context())
+	if st := d.ViewStatus(t.Context(), w.Snapshot()); !st.PublishedMode || st.CheckoutBehind || st.PendingCount != 0 {
+		t.Fatal(st)
+	}
+	putFixture(t, checkout, "tasks/inbox/local.md", fixture("local"))
+	if st := d.ViewStatus(t.Context(), w.Snapshot()); st.PendingCount != 1 {
+		t.Fatal("new draft invisible", st)
+	}
+	putFixture(t, writer, "tasks/ready/other.md", fixture("other"))
+	publishFixture(t, writer, "new task")
+	if !d.PublishStatus(t.Context(), pub).CheckoutBehind {
+		t.Fatal("publication trusted an older snapshot")
+	}
+	w.Refresh(t.Context())
+	if st := d.ViewStatus(t.Context(), w.Snapshot()); !st.CheckoutBehind || st.PendingCount != 1 {
+		t.Fatal(st)
+	}
+}
