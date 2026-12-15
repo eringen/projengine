@@ -1933,10 +1933,113 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .coast .heading-copy, .coast .heading-actions { max-width: 52%; }
 }
 @media (max-width: 700px) {
-  .coast { padding: 14px 14px 100px; gap: 12px; min-height: 0; }
+  .coast { padding: 16px 12px 104px; gap: 8px; min-height: 0; }
+  .coast .heading-actions { position: absolute; right: 12px; top: 19px; }
+  .coast .heading-actions .primary-button { font-size: 10px; padding: 8px; }
+  .coast .heading-copy { max-width: calc(100% - 84px); }
   .coast::before { width: 100%; height: 88px; min-width: 352px; }
+  .coast .source-stamp { display: none; }
   .coast .eyebrow { margin-bottom: 6px; }
   .coast .heading-actions { gap: 9px; }
   .login-coast { height: 80px; }
   .login-coast::before { width: 320px; height: 80px; }
+}
+
+/* Arcade lettering is reserved for short headings and numbers. */
+@font-face {
+  font-family: "ProjEngine Pixel";
+  src: url("/public/pixel.woff") format("woff");
+  font-display: swap;
+}
+:root {
+  --pixel: "ProjEngine Pixel", ui-monospace, monospace;
+  --console: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --rim: color-mix(in srgb, var(--ink) 10%, var(--surface));
+  --step: color-mix(in srgb, var(--bg-solid), #08071c 24%);
+}
+.brand, .coast h1, .stat > div {
+  text-transform: uppercase;
+  font-family: var(--pixel);
+  font-weight: 400;
+  letter-spacing: 0;
+  font-synthesis: none;
+}
+.coast h1 { font-size: 30px; text-shadow: 0 3px var(--accent-soft-border); }
+.brand { font-size: 20px; }
+.brand strong { color: var(--accent-text); font-weight: 400; }
+.brand-icon, .stat::after {
+  width: 48px;
+  height: 48px;
+  background: url("/public/marks.svg") 0 0 / 500% auto no-repeat;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+.brand-icon { font-size: 0; border-radius: 0; }
+.stat::after { content: ""; position: absolute; top: calc(50% - 16px); right: 16px; width: 32px; height: 32px; }
+.stat:nth-child(1)::after { background-position-x: 25%; }
+.stat:nth-child(2)::after { background-position-x: 50%; }
+.stat:nth-child(3)::after { background-position-x: 75%; }
+.stat:nth-child(4)::after { background-position-x: 100%; }
+.eyebrow, .nav-label, .column > h3, .queue-tabs, .source-stamp, .project-tag, .task-card time, .pill,
+.connection, .stat > span, .primary-button, .secondary-button { font-family: var(--console); }
+.eyebrow, .nav-label { font-size: 11px; }
+.column > h3, .stat > span { text-transform: uppercase; letter-spacing: .5px; font-weight: 650; }
+.stat > span { font-size: 11px; }
+.stat > span .dot { display: none; }
+.stat > div { font-size: 30px; margin-top: 7px; }
+.stat small { font: 11px/1.25 var(--console); text-transform: none; }
+.stats { margin-bottom: 18px; gap: 12px; }
+.stat { position: relative; padding: 14px 48px 14px 16px; }
+.sidebar { padding-top: 22px; overflow-y: auto; }
+.sidebar-foot::before, .column > h3::after {
+  content: "";
+  display: block;
+  height: 8px;
+  background: conic-gradient(var(--line-strong) 25%, transparent 0 50%, var(--line-strong) 0 75%, transparent 0) 0 0/4px 4px;
+}
+.sidebar-foot .source-icon { display: none; }
+.column > h3::after { flex: 1; margin: 0 10px; }
+.column > h3 .count { order: 2; }
+.stat, .panel, .task-card, .project-card, .coast, .column, .workspace-label, .detail-panel, .task-modal {
+  border-radius: 2px;
+  box-shadow: inset 0 2px var(--rim), 0 3px 0 var(--step);
+}
+.primary-button, .secondary-button, .search, .filters select, .theme-picker select,
+.pill, .connection, .count, .dot, .source-dot, .user-badge, .tiny-avatar,
+nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,textarea) { border-radius: 2px; }
+.primary-button, .secondary-button {
+  box-shadow: inset 0 2px #ffffff26, inset 0 -3px #11132b33, 0 2px var(--step);
+}
+.primary-button:active, .secondary-button:active { transform: translateY(2px); box-shadow: inset 0 2px #11132b33; }
+.filters { margin-bottom: 18px; }
+.project-tag, .task-card time { font-size: 10px; }
+.task-card h3 { font-size: 14px; }
+.task-card p { font-size: 12px; }
+.task-card .task-owner { font-size: 11px; }
+@media (min-width: 801px) {
+  .workspace-content { padding-top: 22px; }
+  .topbar { min-height: 62px; }
+}
+@media (max-width: 1260px) {
+  .stat { padding: 12px 10px; }
+  .stat::after { width: 24px; height: 24px; top: auto; right: 8px; bottom: 13px; }
+  .stat > div { font-size: 20px; min-height: 24px; gap: 6px; padding-right: 24px; }
+  .stat small { font-size: 9px; }
+  .stat > span { font-size: 10px; letter-spacing: 0; }
+  .coast h1 { font-size: 20px; }
+}
+@media (max-width: 800px) {
+  .brand-icon { width: 32px; height: 32px; }
+  .stat::after { width: 16px; height: 16px; bottom: 16px; }
+  .stats { gap: 8px; }
+  .stat small { font-size: 9px; }
+  .queue-tabs { gap: 2px; }
+  .queue-tabs a { padding: 5px; gap: 4px; font-size: 11px; }
+  .workspace-content { padding-top: 14px; }
+}
+
+@media (max-width: 380px) {
+  .coast { display: flex; flex-direction: column; align-items: start; }
+  .coast .heading-actions { position: static; }
+  .coast .heading-copy { max-width: 100%; }
 }

@@ -532,7 +532,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 	e.GET("/api/ws/", hub.Handle(publicOrigin))
 
 	assetFS, _ := fs.Sub(files, "assets")
-	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png"} {
+	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png", "marks.svg", "pixel.woff"} {
 		body, _ := fs.ReadFile(assetFS, name)
 		kind := map[string]string{
 			"style.css":     "text/css; charset=utf-8",
@@ -541,7 +541,8 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			"app.js":        "text/javascript; charset=utf-8",
 			"editor.js":     "text/javascript; charset=utf-8",
 			"favicon.svg":   "image/svg+xml",
-			"coast.png":     "image/png",
+			"marks.svg":     "image/svg+xml", "pixel.woff": "font/woff",
+			"coast.png": "image/png",
 		}[name]
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
@@ -579,7 +580,8 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
-		"/public/app.js": true, "/public/style.css": true, "/public/coast.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
+		"/public/app.js": true, "/public/style.css": true, "/public/marks.svg": true, "/public/pixel.woff": true,
+		"/public/coast.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
 		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,

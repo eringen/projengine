@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 16" shape-rendering="crispEdges">
+  <!-- A tiny terminal -->
+  <path fill="#16162c" d="M2 0h12v1h1v10h-1v2h2v3H0v-3h2v-2H1V1h1z"/>
+  <path fill="#9970c7" d="M2 2h12v9h-1v1H3v-1H2zM1 14h14v1H1z"/>
+  <path fill="#f9be54" d="M2 1h11v10H2zM2 13h12v1H2z"/>
+  <path fill="#fff1bb" d="M2 1h11v1H3v7H2z"/>
+  <path fill="#302448" d="M4 3h8v6H4zM4 13h7v1H4z"/>
+  <path fill="#8bf1d4" d="M5 4h1v1H5zm1 1h1v1H6zM5 6h1v1H5zm3 1h3v1H8z"/>
+  <!-- Flame -->
+  <g transform="translate(16)">
+    <path fill="#401d4d" d="M7 0h2v2h2v2h1v3h1V5h1v2h1v6h-2v2h-2v1H5v-1H3v-2H1V8h1V5h2v2h1V4h1V2h1z"/>
+    <path fill="#ea4e40" d="M8 1v2h2v2h1v4h2V8h1v4h-2v2h-2v1H5v-1H4v-2H2V9h1V7h1v2h2V5h1V3h1z"/>
+    <path fill="#ffab38" d="M8 4h1v4h1v3h1v-1h1v3h-2v2H6v-1H4v-3h2V9h1V6h1z"/>
+    <path fill="#fff49c" d="M8 9h1v2h1v3H9v1H7v-1H6v-2h1v-1h1zM12 2h1v2h-1z"/>
+  </g>
+  <!-- Faceted crystal -->
+  <g transform="translate(32)">
+    <path fill="#20244e" d="M3 2h10v2h2v2h1v2h-2v2h-2v2h-2v2H9v1H7v-1H6v-2H4v-2H2V8H0V6h1V4h2z"/>
+    <path fill="#4284ff" d="M4 3h8v2h2v1h1v1h-2v2h-2v2H9v2H7v-2H5V9H3V7H1V6h1V5h2z"/>
+    <path fill="#63e6ff" d="M4 3h8v2h2v1H2V5h2zM5 7h6v2H9v2H7V9H5z"/>
+    <path fill="#e1ffff" d="M4 3h4v1H6v1H5v1H3V5h1zm3 4h2v2H7zM13 0h1v3h-1zM12 1h3v1h-3z"/>
+  </g>
+  <!-- Checkpoint flag -->
+  <g transform="translate(48)">
+    <path fill="#152b40" d="M2 0h3v1h6v1h4v8h-5V9H5v4h2v1h2v2H0v-2h2z"/>
+    <path fill="#4aab93" d="M4 2h6v1h4v6h-3V8H4zM1 14h6v1H1z"/>
+    <path fill="#65f1a5" d="M4 2h6v1h3v4h-3V6H4z"/>
+    <path fill="#f5ffd9" d="M3 1h1v13H3zM5 2h5v1H5zM6 4h1v1H6zm1 1h1v1H7zm1-1h1v1H8zm1-1h1v1H9z"/>
+  </g>
+  <!-- Castle -->
+  <g transform="translate(64)">
+    <path fill="#261d48" d="M0 5h4V4h2V2h1V0h2v2h1v2h2v1h4v5h-1v5H1v-5H0z"/>
+    <path fill="#a680e7" d="M5 6h6v8H5zM1 6h1v2h1V6h1v8H2V9H1zm11 0h1v2h1V6h1v3h-1v5h-2z"/>
+    <path fill="#d6bbff" d="M5 6h5v3H5zM2 10h1v3H2zm10 0h1v3h-1z"/>
+    <path fill="#f4779e" d="M7 2h2v2h1v1H6V4h1z"/>
+    <path fill="#3f316e" d="M7 10h2v1h1v3H6v-3h1zm0-3h2v2H7z"/>
+  </g>
+</svg>
