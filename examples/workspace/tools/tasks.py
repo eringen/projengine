@@ -220,6 +220,7 @@ def check():
                 raise ValueError(f"Active scope conflict: {meta['system']}")
             claimed[meta["system"]] = meta["id"]
     check_links(records)
+    directory(records)
     print(f"OK: {len(records)} tasks; IDs, ownership, sections, and evidence fields are valid.")
     print("This structural check does not prove that completion evidence is true or sufficient.")
 
@@ -250,17 +251,140 @@ def template_body(name, variables):
     return re.sub(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}", expand, body) + "\n"
 
 
+
+def project_key(value):
+    return re.sub(r"[ _-]", "", value.strip().lower())
+
+
+def directory(records, preview=None):
+    """Optional workspace labels. Never change or merge raw claim keys."""
+    path = Path(preview) if preview else ROOT / "projengine.json"
+    systems = {m["system"] for _, m, _ in records}
+    if not preview and not path.exists() and not path.is_symlink():
+        return {}, systems
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 128 * 1024:
+        raise ValueError("Expected a regular directory file of at most 128 KiB")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc["version"] != 1
+            or set(doc) - {"version", "projects", "assignees", "repositories"}):
+        raise ValueError("Expected a version 1 project directory")
+
+    def text(value):
+        return (isinstance(value, str) and 0 < len(value.encode()) <= 160 and value == value.strip()
+                and not any(c in value for c in "\r\n\t\0"))
+
+    members = set()
+    for kind, fields in [("projects", ("systems", "aliases")), ("assignees", ("owners", "prefixes"))]:
+        ids, claimed = set(), set()
+        if not isinstance(doc.get(kind, []), list):
+            raise ValueError(f"Expected a list of {kind}")
+        for item in doc.get(kind, []):
+            allowed = {"id", "name", *fields}
+            if kind == "projects":
+                allowed.add("default")
+            if (not isinstance(item, dict) or set(item) - allowed or not text(item.get("name"))
+                    or not text(item.get("id")) or not SLUG.fullmatch(item["id"]) or item["id"] in ids):
+                raise ValueError(f"Invalid or duplicate entry in {kind}")
+            ids.add(item["id"])
+            for key in fields:
+                values = item.get(key, [])
+                if not isinstance(values, list) or not all(text(v) for v in values):
+                    raise ValueError(f"Invalid {key} in {kind}")
+            items = item.get(fields[0], [])
+            if not items and (kind == "projects" or not item.get("prefixes")):
+                raise ValueError(f"Missing members for {item['id']}")
+            if kind == "projects":
+                if (any(not SLUG.fullmatch(v) for v in items)
+                        or item.get("default", "") not in ["", *items]):
+                    raise ValueError(f"Invalid systems or default for {item['id']}")
+                members.update(items)
+            for value in items:
+                if value in claimed:
+                    raise ValueError(f"Duplicate {fields[0]} entry: {value}")
+                claimed.add(value)
+    repos = doc.get("repositories", {})
+    if (not isinstance(repos, dict) or any(not text(k) or not text(v) or v not in members
+                                          for k, v in repos.items())):
+        raise ValueError("Each repository must point to a configured system")
+    return doc, systems | members
+
+
+def resolve_project(doc, known, name, repo=None, create=False):
+    name = (name or "").strip()
+    hint = doc.get("repositories", {}).get(repo)
+    if repo and not hint:
+        raise ValueError("Unknown repository. Choose a project from the projects command.")
+    if name in known:
+        if hint and name != hint:
+            raise ValueError("System and repository disagree. Supply one exact system ID.")
+        return name
+    key = project_key(name)
+    matches = {s for s in known if project_key(s) == key}
+    for p in doc.get("projects", []):
+        if key in {project_key(v) for v in [p["id"], p["name"], *p.get("aliases", [])]}:
+            default = p.get("default")
+            matches.update([default] if default else p["systems"])
+    if hint and (not name or hint in matches):
+        return hint
+    if hint or len(matches) > 1:
+        raise ValueError("Conflicting matches. Choose an exact system ID: " + ", ".join(sorted(matches)))
+    if matches:
+        return matches.pop()
+    if name and (create or not doc) and SLUG.fullmatch(name):
+        return name
+    raise ValueError("Choose an existing project with projects, or supply a new lowercase ID with --new-project.")
+
+
+def review_projects(args, records):
+    from collections import Counter
+    from difflib import get_close_matches
+
+    doc, known = directory(records, args.preview)
+    if args.name or args.repo:
+        print(resolve_project(doc or {"version": 1}, known, args.name, args.repo))
+        return
+    counts = Counter(m["system"] for _, m, _ in records)
+    owners = Counter(m["owner"] for _, m, _ in records if m["owner"])
+    remaining = set(known)
+    for project in doc.get("projects", []):
+        ids = project["systems"]
+        remaining.difference_update(ids)
+        names = ", ".join([project["id"], *project.get("aliases", [])])
+        print(f"{project['name']} [{names}] ({sum(counts[s] for s in ids)})")
+        for system in ids:
+            marker = " · default" if system == project.get("default") else ""
+            print(f"  {system} ({counts[system]}){marker}")
+    for system in sorted(remaining):
+        similar = get_close_matches(system, sorted(known - {system}), n=3, cutoff=.72)
+        hint = " · similar: " + ", ".join(similar) if similar else ""
+        print(f"{'Review · ' if doc else ''}{system} ({counts[system]}){hint}")
+    for owner in sorted(owners):
+        exact = [a for a in doc.get("assignees", []) if owner in a.get("owners", [])]
+        candidates = exact or [a for a in doc.get("assignees", [])
+                               if any(owner.startswith(p) for p in a.get("prefixes", []))]
+        if candidates:
+            name = candidates[0]["name"] if len(candidates) == 1 else "Ambiguous · keep exact"
+            print(f"  {owner} ({owners[owner]}) → {name} (account matches take precedence)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Show the queue without changing files")
     sub.add_parser("check", help="Validate task structure and active ownership")
+    lookup = sub.add_parser("projects", help="Inspect project groupings or resolve a name without writing")
+    lookup.add_argument("name", nargs="?")
+    lookup.add_argument("--repo", help="Explicit workspace repository hint")
+    lookup.add_argument("--preview", help="Check a proposed directory instead of projengine.json")
     new = sub.add_parser("new", help="Capture a task in inbox")
     new.add_argument("--template")
     new.add_argument("--var", action="append", default=[])
     new.add_argument("id", nargs="?", default="")
-    for key in ("title", "area", "system"):
+    for key in ("title", "area"):
         new.add_argument("--" + key, required=True)
+    new.add_argument("--system", help="Exact system ID or known project name")
+    new.add_argument("--repo", help="Choose a configured repository target")
+    new.add_argument("--new-project", action="store_true", help="Allow an unknown project ID")
     move = sub.add_parser("move", help="Move a task between states")
     move.add_argument("id")
     move.add_argument("state", choices=STATES)
@@ -270,6 +394,9 @@ def main():
     for field in OPTIONAL:
         edit.add_argument("--" + field.replace("_", "-"), help="Comma-separated IDs or tags" if field in LISTS else None)
     args = parser.parse_args()
+    if args.command == "projects":
+        review_projects(args, tasks())
+        return
     if args.command == "status":
         records = tasks()
         for state in STATES:
@@ -299,6 +426,8 @@ def main():
                 raise ValueError("Use a lowercase task ID with letters, digits, and hyphens.")
             if any(m["id"] == task_id for _, m, _ in records):
                 raise ValueError(f"Task already exists: {task_id}")
+            doc, known = directory(records)
+            args.system = resolve_project(doc, known, args.system, args.repo, args.new_project)
             meta = {"id": task_id, "title": args.title, "area": args.area,
                     "system": args.system, "owner": "", "created": date.today().isoformat(),
                     "updated": date.today().isoformat()}
