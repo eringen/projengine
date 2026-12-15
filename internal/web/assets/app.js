@@ -20,7 +20,8 @@
   const SECTIONS = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks', 'Handoff', 'Result', 'Evidence'];
   const AREAS = ['code', 'product', 'infra', 'home', 'ops', 'docs', 'research', 'planning'];
 
-  const wsURL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws/';
+  const wsURL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws/?revision=' +
+    encodeURIComponent(workspace.querySelector('.workspace-content')?.dataset.revision || '');
 
   let filterTimer = null;
   let focusedDialog = null;
@@ -168,7 +169,9 @@
     const force = Boolean(opts.force);
     const fromWS = Boolean(opts.fromWS);
     if (authExpired) return;
-    if (document.hidden && !force) return;
+    // The pending search submits a fresh view. An earlier live morph must
+    // not replace its value when focus moves to another control.
+    if ((document.hidden || filterTimer !== null) && !force) return;
     if ((isDragging || modalDirty) && !force) {
       pendingRefresh = true;
       return;
@@ -180,7 +183,8 @@
     const seq = ++requestSeq;
     if (fromWS) wsRefreshInFlight = true;
     try {
-      const response = await fetch('/api/view/' + location.search, {
+      const requested = location.search;
+      const response = await fetch('/api/view/' + requested, {
         credentials: 'same-origin',
         headers: { 'X-Requested-With': 'TalkDOM' },
       });
@@ -192,7 +196,7 @@
         throw new Error('HTTP ' + response.status);
       }
       const html = await response.text();
-      if (authExpired || seq <= appliedSeq) return;
+      if (authExpired || seq <= appliedSeq || requested !== location.search || filterTimer !== null) return;
       if ((isDragging || modalDirty) && !force) {
         pendingRefresh = true;
         return;
@@ -237,6 +241,7 @@
       return Promise.reject(new Error('Invalid navigation'));
     }
     clearTimeout(filterTimer);
+    filterTimer = null;
     if (url.href !== location.href) history.pushState({}, '', url);
     return refresh(el, { force: true });
   };
@@ -329,9 +334,13 @@
     syncTree();
   });
 
-  function applyFilters(form) {
-    const query = new URLSearchParams(new FormData(document.querySelector('#filters')));
-    for (const select of form.ownerDocument.querySelectorAll('#project-filter,#owner-filter')) {
+  function applyFilters() {
+    clearTimeout(filterTimer);
+    filterTimer = null;
+    const form = workspace.querySelector('#filters');
+    if (!form) return;
+    const query = new URLSearchParams(new FormData(form));
+    for (const select of form.querySelectorAll('#project-filter,#owner-filter')) {
       const key = select.selectedOptions[0]?.dataset.param;
       if (key && key !== select.name) {
         query.delete(select.name);
@@ -361,19 +370,17 @@
   document.addEventListener('submit', event => {
     if (!event.target.matches('#filters,#list-tools')) return;
     event.preventDefault();
-    clearTimeout(filterTimer);
-    applyFilters(event.target);
+    applyFilters();
   });
   document.addEventListener('input', event => {
     if (event.target.closest('#filters') && event.target.name === 'q') {
       clearTimeout(filterTimer);
-      filterTimer = setTimeout(() => applyFilters(event.target.form), 250);
+      filterTimer = setTimeout(applyFilters, 250);
     }
   });
   document.addEventListener('change', event => {
     if ((event.target.closest('#list-tools') && event.target.tagName!=='BUTTON') || (event.target.closest('#filters') && event.target.tagName === 'SELECT')) {
-      clearTimeout(filterTimer);
-      applyFilters(event.target.form);
+      applyFilters();
     }
   });
   window.addEventListener('popstate', () => refresh(workspace, { force: true }).catch(() => {}));
@@ -560,7 +567,6 @@
       } else if (unknown) note.textContent='New ID · lowercase letters, numbers and hyphens';
     }
     input.addEventListener('input',suggest);
-    input.addEventListener('change',suggest);
     suggest();
     return el('div',{className:'field-control'},[input,datalist,note,consent]);
   }
@@ -1260,7 +1266,7 @@
     const draft=stored(key,null);
     if (trusted.checked && draft?.expires>Date.now() && draft.values && (allowAny || projects.includes(draft.values.system))) {
       for (const f of fields) if (typeof draft.values[f.name]==='string') f.value=draft.values[f.name];
-      form.elements.system?.dispatchEvent(new Event('change'));
+      form.elements.system?.dispatchEvent(new Event('input'));
       label.append(' · Draft restored');
       modalDirty=true;
     } else remember(key,null);

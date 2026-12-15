@@ -652,7 +652,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 		}
 		return c.JSON(200, entries)
 	})
-	e.GET("/api/ws/", hub.Handle(publicOrigin))
+	e.GET("/api/ws/", hub.Handle(publicOrigin, w))
 	mountFollows(e, w, docs, store, hub)
 	e.POST("/api/opened/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)

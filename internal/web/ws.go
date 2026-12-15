@@ -297,7 +297,7 @@ func (h *WSHub) CloseAll() {
 	}
 }
 
-func (h *WSHub) Handle(publicOrigin *url.URL) echo.HandlerFunc {
+func (h *WSHub) Handle(publicOrigin *url.URL, watcher *workspace.Watcher) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		if !sameOriginRequest(c.Request(), publicOrigin) {
 			return c.String(http.StatusForbidden, "Same-origin WebSocket connection required")
@@ -341,6 +341,11 @@ func (h *WSHub) Handle(publicOrigin *url.URL) echo.HandlerFunc {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 		}()
 
+		// Register before comparing so a change between initial HTML and the
+		// socket opening cannot strand a stale view until the next task edit.
+		if rev := c.QueryParam("revision"); rev != "" && rev != watcher.Snapshot().Revision {
+			enqueue(client, h.nextNotice("catchup"))
+		}
 		// Drain client frames so control/close frames are processed cleanly.
 		readDone := make(chan struct{})
 		go func() {

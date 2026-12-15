@@ -485,7 +485,8 @@ test('move-only user claims via drag-and-drop and releases/completes via keyboar
   await readyCard.dragTo(moverPage.locator('[data-column-state="active"]'));
   const activeCard=moverPage.locator('[data-column-state="active"] .task-card[data-task-id="move-only-card"]');
   await expect(activeCard).toBeVisible({timeout:5000});
-  await expect(activeCard).toContainText('mover');
+  await expect(activeCard.locator('.task-owner a')).toHaveText('Mover');
+  await expect(activeCard).toHaveAttribute('data-task-owner','mover');
 
   // An editor adds a manual wait while this move-only user owns the slot.
   const wait='unblock_owner: "mover"\nunblock_action: "Review the brief"\n';
@@ -1612,4 +1613,37 @@ test('follow projects and people without setup, then group live work across sess
   await second.close();
   for(const file of [config,...files]) await fs.rm(file,{force:true});
  }
+});
+
+test('an incoming morph cannot erase a pending search after focus moves',async({page})=>{
+ await loginAs(page);
+ const box=page.getByRole('searchbox');
+ await box.fill('Live');
+ await page.locator('#theme-select').focus();
+ await page.evaluate(()=>talkDOM.methods['refresh:'](document.querySelector('#workspace')));
+ await expect(page).toHaveURL(/q=Live/);
+ await expect(box).toHaveValue('Live');
+ await expect(page.locator('#theme-select')).toBeFocused();
+});
+
+test('a friendly project defaults to its intended system and suggests reuse on capture',async({page})=>{
+ const config=path.join(dir,'projengine.json');
+ const cfg={version:1,projects:[{id:'library',name:'Library Week',systems:['demo','archive'],default:'demo',aliases:['Readathon']}]};
+ try{
+  await fs.writeFile(config,JSON.stringify(cfg));
+  await loginAs(page,adminUser,password,base+'/?view=board&collection=library');
+  await expect(page.locator('h1')).toContainText('Library Week');
+  await page.locator('[data-open-create]').click();
+  const field=page.locator('#create-task-system');
+  await expect(field).toHaveValue('demo');
+  await field.fill('Readathon');
+  await expect(page.locator('.project-advice')).toContainText('Library Week · demo');
+  await expect(page.getByLabel('Create a separate project')).toBeHidden();
+  await field.fill('new-independent-event');
+  await expect(page.getByLabel('Create a separate project')).toBeVisible();
+  await field.fill('LibraryWeek');
+  await page.locator('.project-advice button').filter({hasText:'demo'}).click();
+  await expect(field).toHaveValue('demo');
+  await page.keyboard.press('Escape');
+ }finally{await fs.rm(config,{force:true});}
 });
