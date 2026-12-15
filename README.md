@@ -61,7 +61,9 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   filters, in-browser task creation (auto-generating unique collision-resistant
   `tsk-...` IDs), structured Markdown editing, and drag-and-drop plus
   keyboard/mobile card moves validated against the same workflow rules as the
-  CLI helper.
+  CLI helper. Switching between Board and List keeps the status filter.
+  Narrow boards put the matching stage first. On phones, **Group, sort &
+  filter** reveals the extra List options.
 - **Ready to start** (`/?view=board&claimable=1`) lists tasks you can claim
   in one click. It checks move access, writable storage and the project's
   active claim before applying filters. **All Ready** (`?view=board&state=ready`)
@@ -73,7 +75,8 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
 - **Project and activity views** show progress, a permission-filtered ledger,
   CSV export, claim timelines and linked deliverables.
 - **An interactive workflow diagram:** live counts, stage links, and the
-  Markdown guides behind the process.
+  Markdown guides behind the process. In a narrow panel the four stages
+  stack vertically so each link and count stays readable.
 - **Human guidance editing:** preferences, rules, and workflows with previews,
   private backups, and stale-draft protection.
 - **Read-only records:** tasks, handoffs, history, and system notes stay separate
@@ -109,6 +112,13 @@ claimed it. Git task history refreshes every ten seconds. With
 `-published-repo`, the reader instead checks the published branch every second,
 loads tasks and history from the same immutable commit, and caches unchanged
 commits. The board then shows pushed changes, excluding uncommitted drafts.
+The activity ledger reuses parsed history for one published commit and
+applies the viewer's current permissions on every request. Views use the
+watcher's latest checkout comparison. Writes recheck the Git references.
+
+Browsers revalidate public images, fonts, scripts and styles using ETags.
+An unchanged file returns HTTP 304 without a response body. Workspace pages
+and API responses retain `Cache-Control: no-store`.
 
 **The browser follows changes live.** An authenticated same-origin TalkDOM
 WebSocket connection delivers scoped change notices whenever visible tasks or
