@@ -187,8 +187,16 @@ func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snap
 	return out
 }
 
-func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]*Wait) Page {
-	filtered := filterSnapshot(s, perms)
+func matchesSearch(t workspace.Task, query string) bool {
+	fields := []string{t.Title, t.ID, t.System, t.Owner, t.Priority, t.Mode, t.Parent,
+		strings.Join(t.Tags, " "), strings.Join(t.BlockedBy, " "), t.UnblockOwner, t.UnblockAction, t.BlockedReason}
+	for _, section := range t.Sections {
+		fields = append(fields, section)
+	}
+	return strings.Contains(strings.ToLower(strings.Join(fields, " ")), query)
+}
+
+func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]*Wait) Page {
 	p := Page{
 		User:          perms.User,
 		Publish:       pub,
@@ -236,6 +244,7 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub worksp
 			active[t.System] = t.ID
 		}
 	}
+	query := strings.ToLower(p.Query)
 	matchingReady, movableReady := 0, 0
 	for _, t := range filtered.Tasks {
 		if groups[t.System] == nil {
@@ -273,11 +282,7 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub worksp
 		if p.System != "" && t.System != p.System || p.Owner != "" && t.Owner != p.Owner || p.State != "" && t.State != p.State {
 			continue
 		}
-		haystack := t.Title + " " + t.ID + " " + t.System + " " + t.Owner
-		for _, section := range t.Sections {
-			haystack += " " + section
-		}
-		if p.Query != "" && !strings.Contains(strings.ToLower(haystack), strings.ToLower(p.Query)) {
+		if query != "" && !matchesSearch(t, query) {
 			continue
 		}
 		if p.Attention != "" {
@@ -502,8 +507,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			}
 			pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
 			snapshot := w.Snapshot()
-			waits := taskWaits(c.Request().Context(), store, filterSnapshot(snapshot, perms).Tasks, perms.User.Username)
-			p := data(snapshot, c.QueryParams(), perms, pub, waits)
+			visible := filterSnapshot(snapshot, perms)
+			waits := taskWaits(c.Request().Context(), store, visible.Tasks, perms.User.Username)
+			p := visiblePage(visible, c.QueryParams(), perms, pub, waits)
 			p.CSRF = pubengine.CsrfToken(c)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {
@@ -541,8 +547,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			"app.js":        "text/javascript; charset=utf-8",
 			"editor.js":     "text/javascript; charset=utf-8",
 			"favicon.svg":   "image/svg+xml",
-			"marks.svg":     "image/svg+xml", "pixel.woff": "font/woff",
-			"coast.png": "image/png",
+			"marks.svg":     "image/svg+xml",
+			"pixel.woff":    "font/woff",
+			"coast.png":     "image/png",
 		}[name]
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
@@ -580,7 +587,8 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
-		"/public/app.js": true, "/public/style.css": true, "/public/marks.svg": true, "/public/pixel.woff": true,
+		"/public/app.js": true, "/public/style.css": true,
+		"/public/marks.svg": true, "/public/pixel.woff": true,
 		"/public/coast.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
 		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
 		"/admin/save/": true, "/admin/preview/": true,
