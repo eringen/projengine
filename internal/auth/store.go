@@ -251,6 +251,12 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL UNIQUE, project TEXT NOT NULL,
+  can_create INTEGER NOT NULL, can_handoff INTEGER NOT NULL, expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
   principal TEXT NOT NULL, action TEXT NOT NULL, project TEXT NOT NULL,
@@ -470,6 +476,9 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, displayName string, is
 		return User{}, err
 	}
 	if disabled {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM api_tokens WHERE user_id=?", id); err != nil {
+			return User{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
 			return User{}, err
 		}
@@ -497,6 +506,9 @@ func (s *Store) ResetPassword(ctx context.Context, id int64, newPassword string)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM api_tokens WHERE user_id=?", id); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
 		return err
