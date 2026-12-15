@@ -113,3 +113,42 @@ func TestRejectInvalidPendingTree(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishedPrerequisiteConflictLeavesNoDraft(t *testing.T) {
+	writer, _, checkout, pub := publishedFixture(t)
+	_, docs := setupTaskWorkspace(t)
+	docs.Workspace = checkout
+	docs.AutoPublishKey = "never-used"
+	body := strings.ReplaceAll(fixture("guide"), "demo", "docs")
+	putFixture(t, writer, "tasks/ready/guide.md", strings.Replace(body, "---\n", "---\nblocked_by: [\"search\"]\n", 1))
+	prerequisite := strings.NewReplacer("demo", "docs", "## Result\n", "## Result\nOK\n", "## Evidence\n", "## Evidence\nOK\n").Replace(fixture("search"))
+	putFixture(t, writer, "tasks/done/search.md", prerequisite)
+	publishFixture(t, writer, "complete search")
+	fixtureGit(t, checkout, "pull", "--ff-only")
+	guide, err := docs.ReadTask("guide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The folder changes, but neither file's bytes change.
+	putFixture(t, writer, "tasks/inbox/search.md", prerequisite)
+	fixtureGit(t, writer, "rm", "tasks/done/search.md")
+	publishFixture(t, writer, "reopen search")
+	input := TaskUpdateInput{ID: "guide", ExpectedState: "ready", ExpectedRevision: guide.Revision, TargetState: "active", ActorUsername: "alex", Publish: docs.AutoPublisher(t.Context(), pub, "alex", "alex@example.invalid", nil)}
+	check := func() {
+		t.Helper()
+		if _, err := docs.UpdateTask(input, nil); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "search") {
+			t.Fatalf("wrong error: %v", err)
+		}
+		if rec, err := docs.ReadTask("guide"); err != nil || rec.Path != guide.Path || rec.Raw != guide.Raw {
+			t.Fatal("conflict left a local claim")
+		}
+	}
+	check()
+	fixtureGit(t, checkout, "pull", "--ff-only")
+	// A local draft closing search cannot make the signed single-task claim valid.
+	putFixture(t, checkout, "tasks/done/search.md", prerequisite)
+	if err := os.Remove(filepath.Join(checkout, "tasks/inbox/search.md")); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

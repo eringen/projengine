@@ -46,7 +46,8 @@ type TaskRecord struct {
 }
 
 type TaskCreateInput struct {
-	Publish       TaskPublisher
+	Publish       *TaskPublisher
+	Metadata      map[string]any
 	Title         string
 	Area          string
 	System        string
@@ -55,7 +56,8 @@ type TaskCreateInput struct {
 }
 
 type TaskUpdateInput struct {
-	Publish          TaskPublisher
+	Publish          *TaskPublisher
+	Metadata         map[string]any
 	ID               string
 	ExpectedState    string
 	ExpectedRevision string
@@ -477,43 +479,17 @@ func (d *Documents) findTaskFile(root *os.Root, id string) (state, relPath strin
 	return matches[0].state, matches[0].rel, matches[0].data, nil
 }
 
-func (d *Documents) listActiveTasks(root *os.Root) ([]Task, error) {
-	dir := filepath.Join("tasks", "active")
-	info, err := root.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil || !info.IsDir() {
-		return nil, errors.New("tasks/active is unavailable")
-	}
-	f, err := root.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := f.ReadDir(-1)
-	f.Close()
-	if err != nil {
-		return nil, err
-	}
-	out := []Task{}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".md") || !e.Type().IsRegular() {
-			continue
-		}
-		file, err := root.Open(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		b, err := io.ReadAll(io.LimitReader(file, maxTaskBytes+1))
-		file.Close()
-		if err != nil || len(b) > maxTaskBytes {
-			continue
-		}
-		if t, err := Parse(b, "active", e.Name()); err == nil {
-			out = append(out, t)
+func (d *Documents) checkTaskWrite(pub *TaskPublisher, old, next Task) error {
+	if pub != nil {
+		if err := pub.check(old, next); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	snap, err := Read(d.Workspace)
+	if err != nil || len(snap.Warnings) > 0 {
+		return ValidationError{"resolve invalid or duplicate task files before saving"}
+	}
+	return validateEdit(snap.Tasks, old, next)
 }
 
 func (d *Documents) ReadTask(id string) (TaskRecord, error) {
@@ -601,16 +577,16 @@ func (d *Documents) CreateTask(input TaskCreateInput, authorize func(system stri
 	if !slug.MatchString(input.System) {
 		return TaskRecord{}, ValidationError{"project/system must be a lowercase hyphenated slug"}
 	}
-	if authorize != nil {
-		if err := authorize(input.System); err != nil {
-			return TaskRecord{}, err
-		}
-	}
 	unlock, err := d.acquireBothLocks()
 	if err != nil {
 		return TaskRecord{}, err
 	}
 	defer unlock()
+	if authorize != nil {
+		if err := authorize(input.System); err != nil {
+			return TaskRecord{}, err
+		}
+	}
 
 	root, err := os.OpenRoot(d.Workspace)
 	if err != nil {
@@ -638,6 +614,12 @@ func (d *Documents) CreateTask(input TaskCreateInput, authorize func(system stri
 	if err != nil {
 		return TaskRecord{}, err
 	}
+	if len(input.Metadata) > 0 {
+		raw, _, err = PatchTaskMarkdown(raw, input.Metadata, nil, false, today)
+		if err != nil {
+			return TaskRecord{}, ValidationError{err.Error()}
+		}
+	}
 	if err := validateContent(string(raw)); err != nil {
 		return TaskRecord{}, ValidationError{err.Error()}
 	}
@@ -645,7 +627,7 @@ func (d *Documents) CreateTask(input TaskCreateInput, authorize func(system stri
 	if err != nil {
 		return TaskRecord{}, ValidationError{err.Error()}
 	}
-	if err := ValidateTaskWorkflow(task, nil); err != nil {
+	if err := d.checkTaskWrite(input.Publish, Task{}, task); err != nil {
 		return TaskRecord{}, err
 	}
 
@@ -691,8 +673,8 @@ func (d *Documents) CreateTask(input TaskCreateInput, authorize func(system stri
 		Raw:         string(raw),
 		RawSections: ExtractRawSections(raw),
 	}
-	if input.Publish != nil {
-		saved.PublishedCommit, saved.PublishErr = input.Publish("", nil, saved)
+	if input.Publish != nil && input.Publish.save != nil {
+		saved.PublishedCommit, saved.PublishErr = input.Publish.save("", nil, saved)
 	}
 	return saved, nil
 }
@@ -761,6 +743,12 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 	}
 
 	// Track explicit content/metadata edits separately from transition-required ownership updates.
+	for key, value := range input.Metadata {
+		if !slices.Contains(OptionalFields, key) {
+			return TaskRecord{}, ValidationError{"invalid task field"}
+		}
+		fieldUpdates[key] = value
+	}
 	hasFieldEdit := len(fieldUpdates) > 0
 	isExplicitOwnerEdit := false
 
@@ -841,11 +829,7 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 	if err != nil {
 		return TaskRecord{}, ValidationError{err.Error()}
 	}
-	activePeers, err := d.listActiveTasks(root)
-	if err != nil {
-		return TaskRecord{}, err
-	}
-	if err := ValidateTaskWorkflow(nextTask, activePeers); err != nil {
+	if err := d.checkTaskWrite(input.Publish, stored, nextTask); err != nil {
 		return TaskRecord{}, err
 	}
 
@@ -931,8 +915,8 @@ func (d *Documents) UpdateTask(input TaskUpdateInput, authorize TaskAuthorizer) 
 		Raw:         string(patched),
 		RawSections: ExtractRawSections(patched),
 	}
-	if input.Publish != nil {
-		saved.PublishedCommit, saved.PublishErr = input.Publish(currentPath, raw, saved)
+	if input.Publish != nil && input.Publish.save != nil {
+		saved.PublishedCommit, saved.PublishErr = input.Publish.save(currentPath, raw, saved)
 	}
 	return saved, nil
 }

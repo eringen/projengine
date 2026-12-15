@@ -213,6 +213,29 @@ func taskErrorStatus(err error) int {
 	}
 }
 
+// Absent fields are untouched. A present, empty field removes the key.
+func taskMetadata(c echo.Context) map[string]any {
+	values := map[string]any{}
+	for _, key := range workspace.OptionalFields {
+		if !c.Request().PostForm.Has(key) {
+			continue
+		}
+		value := strings.TrimSpace(c.FormValue(key))
+		if key == "tags" || key == "blocked_by" {
+			var items []string
+			for _, v := range strings.Split(value, ",") {
+				if item := strings.TrimSpace(v); item != "" {
+					items = append(items, item)
+				}
+			}
+			values[key] = items
+		} else {
+			values[key] = value
+		}
+	}
+	return values
+}
+
 func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Documents, store *auth.Store, hub *WSHub) {
 	// Always re-check the current session against the exact changes while
 	// both writer locks are held, including on an explicit retry.
@@ -225,7 +248,16 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return publishAuthorizer(fresh)(changes)
 		}
 	}
-	publisher := func(c echo.Context, perms auth.Permissions, token string) workspace.TaskPublisher {
+	liveTaskAuthorizer := func(c echo.Context, token string) workspace.TaskAuthorizer {
+		return func(check workspace.TaskAuthCheck) error {
+			fresh, _, err := store.LookupSession(c.Request().Context(), token)
+			if err != nil {
+				return workspace.ErrForbidden
+			}
+			return taskAuthorizer(fresh)(check)
+		}
+	}
+	publisher := func(c echo.Context, perms auth.Permissions, token string) *workspace.TaskPublisher {
 		return docs.AutoPublisher(c.Request().Context(), watcher.Published, perms.User.DisplayName, perms.User.Username+"@projengine.local", liveAuthorizer(c, token))
 	}
 	saved := func(c echo.Context, code int, rec workspace.TaskRecord, perms auth.Permissions) error {
@@ -309,6 +341,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			sections[name] = c.FormValue("section_" + name)
 		}
 		rec, err := docs.CreateTask(workspace.TaskCreateInput{
+			Metadata:      taskMetadata(c),
 			Publish:       publisher(c, perms, token),
 			Title:         c.FormValue("title"),
 			Area:          c.FormValue("area"),
@@ -316,7 +349,8 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			Sections:      sections,
 			ActorUsername: perms.User.Username,
 		}, func(system string) error {
-			if !perms.CanEditTasks(system) {
+			fresh, _, err := store.LookupSession(c.Request().Context(), token)
+			if err != nil || !fresh.CanEditTasks(system) {
 				return workspace.ErrForbidden
 			}
 			return nil
@@ -340,6 +374,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid form"})
 		}
 		input := workspace.TaskUpdateInput{
+			Metadata:         taskMetadata(c),
 			Publish:          publisher(c, perms, token),
 			ID:               strings.TrimSpace(c.FormValue("id")),
 			ExpectedState:    strings.TrimSpace(c.FormValue("expected_state")),
@@ -370,7 +405,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 				input.Sections[name] = c.FormValue(key)
 			}
 		}
-		rec, err := docs.UpdateTask(input, taskAuthorizer(perms))
+		rec, err := docs.UpdateTask(input, liveTaskAuthorizer(c, token))
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
@@ -401,7 +436,7 @@ func mountTasks(e *echo.Echo, watcher *workspace.Watcher, docs *workspace.Docume
 			v := c.FormValue("owner")
 			input.Owner = &v
 		}
-		rec, err := docs.UpdateTask(input, taskAuthorizer(perms))
+		rec, err := docs.UpdateTask(input, liveTaskAuthorizer(c, token))
 		if err != nil {
 			return c.JSON(taskErrorStatus(err), map[string]string{"error": err.Error()})
 		}
