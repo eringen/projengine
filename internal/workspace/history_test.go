@@ -47,3 +47,29 @@ func TestViewStatusTracksCheckoutAndLocalDrafts(t *testing.T) {
 		t.Fatal(st)
 	}
 }
+
+func TestHistoryCacheFiltersEveryViewerAndRevision(t *testing.T) {
+	writer, _, _, pub := publishedFixture(t)
+	w := &Watcher{Published: pub}
+	first := fixtureGit(t, writer, "rev-parse", "HEAD")
+	allow := func(string) bool { return true }
+	visible, err := w.History(t.Context(), first, allow)
+	if err != nil || len(visible) != 1 {
+		t.Fatal(visible, err)
+	}
+	visible[0].ID = "caller-edit"
+	hidden, err := w.History(t.Context(), first, func(string) bool { return false })
+	if err != nil || len(hidden) > 0 {
+		t.Fatal("viewer inherited cached access", hidden, err)
+	}
+	visible, err = w.History(t.Context(), first, allow)
+	if err != nil || visible[0].ID != "live" {
+		t.Fatal("cached history changed", visible, err)
+	}
+	putFixture(t, writer, "tasks/inbox/second.md", fixture("second"))
+	next := publishFixture(t, writer, "add task")
+	visible, err = w.History(t.Context(), next, allow)
+	if err != nil || len(visible) != 2 || visible[0].ID != "second" {
+		t.Fatal("stale history", visible, err)
+	}
+}

@@ -25,13 +25,48 @@ type rawChange struct {
 // History reads a bounded window from the exact published commit when using
 // a publication source. No commit subject or diff is returned to the UI.
 func (w *Watcher) History(ctx context.Context, commit string, canView func(string) bool) ([]TaskChange, error) {
-	p := w.Published
-	if p == nil {
-		p = &Published{repo: w.path}
-		commit = "HEAD"
+	var changes []TaskChange
+	var err error
+	if w.Published == nil {
+		changes, err = (&Published{repo: w.path}).readHistory(ctx, "HEAD")
 	} else if !objectID.MatchString(commit) {
 		return nil, errors.New("missing published revision")
+	} else {
+		changes, err = w.Published.publishedHistory(ctx, commit)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// Retain only same-project transitions in the shared index. Evaluate
+	// current visibility for every request, including subsequent CSV exports.
+	var visible []TaskChange
+	for _, change := range changes {
+		if canView(change.Project) {
+			visible = append(visible, change)
+		}
+	}
+	return visible, nil
+}
+
+// Keep at most one immutable revision. History parsing must never block
+// the snapshot watcher or publication, which use a separate mutex.
+func (p *Published) publishedHistory(ctx context.Context, commit string) ([]TaskChange, error) {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
+	if commit == p.historyRef {
+		return p.history, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	changes, err := p.readHistory(ctx, commit)
+	if err == nil {
+		p.historyRef, p.history = commit, changes
+	}
+	return changes, err
+}
+
+func (p *Published) readHistory(ctx context.Context, commit string) ([]TaskChange, error) {
 	log, err := p.git(ctx, 8<<20, "", "log", "--format=%x00%H%x09%ct%x09%an", "--no-ext-diff", "--raw", "--no-abbrev", "--no-renames", "--first-parent", "--diff-merges=first-parent", "-1500", commit, "--", "tasks/")
 	if err != nil {
 		return nil, err
@@ -116,7 +151,7 @@ func (w *Watcher) History(ctx context.Context, commit string, canView func(strin
 				continue
 			}
 			task, err := Parse(data[f.oid], f.state, change.ID+".md")
-			if err != nil || !canView(task.System) || change.Project != "" && change.Project != task.System {
+			if err != nil || change.Project != "" && change.Project != task.System {
 				valid = false
 				break
 			}

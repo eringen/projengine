@@ -22,9 +22,12 @@ var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // opens or changes the working checkout, acquires writer locks, or runs hooks.
 // Read is safe for concurrent use; returned snapshots are immutable.
 type Published struct {
-	repo, ref string
-	mu        sync.Mutex
-	cached    Snapshot
+	repo, ref  string
+	mu         sync.Mutex
+	cached     Snapshot
+	historyMu  sync.Mutex
+	historyRef string
+	history    []TaskChange
 }
 
 func NewPublished(ctx context.Context, repo, branch string) (*Published, error) {
