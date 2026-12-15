@@ -15,6 +15,8 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 STATES = ("inbox", "ready", "active", "done")
 FIELDS = ("id", "title", "area", "system", "owner", "created", "updated")
+LISTS = ("blocked_by", "tags")
+OPTIONAL = ("priority", "mode", "parent", *LISTS, "blocked_reason", "unblock_owner", "unblock_action", "blocked_since")
 SECTIONS = ("Outcome", "Context", "Scope", "Approach", "Completion checks", "Handoff", "Result", "Evidence")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -44,15 +46,89 @@ def read_task(path):
     meta = {}
     for line in parts[1].splitlines():
         key, sep, value = line.partition(":")
-        if not sep or key in meta or key not in FIELDS:
+        if not sep or key in meta or key not in FIELDS + OPTIONAL:
             raise ValueError(f"{path.name}: invalid or duplicate field {key!r}")
         # JSON-quoted strings are a small, unambiguous subset of YAML scalars.
         meta[key] = json.loads(value.strip())
-        if not isinstance(meta[key], str):
+        if key in LISTS:
+            items = meta[key]
+            if (not isinstance(items, list) or any(not isinstance(v, str) or not SLUG.fullmatch(v)
+                                                   for v in items) or len(items) != len(set(items))):
+                raise ValueError(f"{path.name}: {key} requires unique lowercase slugs")
+        elif not isinstance(meta[key], str):
             raise ValueError(f"{path.name}: {key} must be a quoted string")
-    if set(meta) != set(FIELDS):
+    if not set(FIELDS).issubset(meta):
         raise ValueError(f"{path.name}: frontmatter must contain {', '.join(FIELDS)}")
+    validate_metadata(meta)
     return meta, parts[2]
+
+
+def validate_metadata(meta):
+    if meta.get("priority", "") not in ("", "low", "normal", "high", "urgent"):
+        raise ValueError("Invalid priority")
+    if meta.get("mode", "") not in ("", "execute", "plan", "research"):
+        raise ValueError("Invalid mode")
+    if meta.get("parent") and not SLUG.fullmatch(meta["parent"]):
+        raise ValueError("Invalid parent ID")
+    if any(meta.get(k) for k in ("blocked_reason", "unblock_owner", "unblock_action", "blocked_since")):
+        action = meta.get("unblock_action", "")
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", meta.get("unblock_owner", ""))
+                or not action.strip() or len(action) > 2000):
+            raise ValueError("Manual waits require an account and a next action of up to 2000 characters")
+        if meta.get("blocked_since"):
+            if date.fromisoformat(meta["blocked_since"]).isoformat() != meta["blocked_since"]:
+                raise ValueError("Invalid wait date")
+
+
+def check_links(records):
+    by_id = {m["id"]: m for _, m, _ in records}
+    if len(by_id) != len(records):
+        raise ValueError("Duplicate task ID")
+    for field in ("parent", "blocked_by"):
+        # Remove leaves iteratively so long chains never exhaust the Python stack.
+        inbound = {key: 0 for key in by_id}
+        edges = {}
+        for key, m in by_id.items():
+            targets = m.get(field, [])
+            if field == "parent":
+                targets = [targets] if targets else []
+            edges[key] = targets
+            for target in targets:
+                if target not in by_id or by_id[target]["system"] != m["system"]:
+                    raise ValueError("dependency target not found in project " + m["system"])
+                inbound[target] += 1
+        free = [key for key, count in inbound.items() if not count]
+        while free:
+            for target in edges[free.pop()]:
+                inbound[target] -= 1
+                if not inbound[target]:
+                    free.append(target)
+        if any(inbound.values()):
+            raise ValueError("Task links cannot refer to themselves or form a cycle")
+
+
+def set_metadata(args, records, source, meta, body):
+    previous = meta.copy()
+    for field in OPTIONAL:
+        value = getattr(args, field)
+        if value is None:
+            continue
+        value = value.strip()
+        if field in LISTS:
+            value = [v.strip() for v in value.split(",") if v.strip()]
+            if any(not SLUG.fullmatch(v) for v in value) or len(value) != len(set(value)):
+                raise ValueError(f"{field} requires unique lowercase slugs")
+        if value:
+            meta[field] = value
+        else:
+            meta.pop(field, None)
+    validate_metadata(meta)
+    validate(source, meta, body)
+    check_links(records)
+    if meta != previous:
+        meta["updated"] = max(date.today().isoformat(), meta["created"])
+        write_task(source, meta, body)
+    print(source.relative_to(ROOT))
 
 
 def section(body, name):
@@ -85,6 +161,8 @@ def validate(path, meta, body, state=None):
                 raise ValueError(f"{path.name}: fill {name} before moving to {state}")
     if state == "active" and not meta["owner"].strip():
         raise ValueError(f"{path.name}: active tasks need an owner")
+    if state == "done" and meta.get("unblock_owner"):
+        raise ValueError("Clear the manual wait before closing")
     if state == "done":
         for name in ("Result", "Evidence"):
             if not section(body, name):
@@ -105,10 +183,27 @@ def queue_lock():
 
 
 def write_task(path, meta, body):
-    text = "---\n" + "".join(f"{k}: {json.dumps(meta[k], ensure_ascii=False)}\n" for k in FIELDS)
+    # Keep untouched JSON spelling, line endings, comments and optional fields.
+    eol, previous = "\n", {}
+    if path.exists():
+        raw = path.read_bytes().decode("utf-8")
+        if raw.startswith("---\r\n"):
+            eol = "\r\n"
+        for line in raw.split("---" + eol, 2)[1].splitlines():
+            previous[line.partition(":")[0]] = line
+    lines = []
+    for key in dict.fromkeys((*previous, *FIELDS, *OPTIONAL)):
+        if key not in meta:
+            continue
+        old = previous.get(key)
+        if old and json.loads(old.partition(":")[2]) == meta[key]:
+            lines.append(old)
+        else:
+            lines.append(f"{key}: {json.dumps(meta[key], ensure_ascii=False)}")
+    text = eol.join(["---", *lines, "---", body.replace("\n", eol)])
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(text + "---\n" + body, encoding="utf-8")
+    temporary.write_bytes(text.encode("utf-8"))
     temporary.replace(path)
 
 
@@ -124,6 +219,7 @@ def check():
             if meta["system"] in claimed:
                 raise ValueError(f"Active scope conflict: {meta['system']}")
             claimed[meta["system"]] = meta["id"]
+    check_links(records)
     print(f"OK: {len(records)} tasks; IDs, ownership, sections, and evidence fields are valid.")
     print("This structural check does not prove that completion evidence is true or sufficient.")
 
@@ -141,6 +237,10 @@ def main():
     move.add_argument("id")
     move.add_argument("state", choices=STATES)
     move.add_argument("--owner", default="")
+    edit = sub.add_parser("set", help="Update optional metadata. Use empty values to remove fields.")
+    edit.add_argument("id")
+    for field in OPTIONAL:
+        edit.add_argument("--" + field.replace("_", "-"), help="Comma-separated IDs or tags" if field in LISTS else None)
     args = parser.parse_args()
     if args.command == "status":
         records = tasks()
@@ -187,6 +287,10 @@ def main():
         if len(matches) != 1:
             raise ValueError(f"Expected one task named {args.id}; found {len(matches)}")
         source, meta, body = matches[0]
+        if args.command == "set":
+            set_metadata(args, records, source, meta, body)
+            return
+        check_links(records)
         current = source.parent.name
         if current == args.state:
             raise ValueError(f"{args.id} is already {args.state}")
@@ -197,6 +301,12 @@ def main():
         if current == "active" and args.owner != meta["owner"]:
             raise ValueError(f"Owned by {meta['owner']}; coordinate handoff and supply that --owner.")
         if args.state == "active":
+            if meta.get("unblock_owner"):
+                raise ValueError("Clear the manual wait before claiming")
+            states = {m["id"]: p.parent.name for p, m, _ in records}
+            for target_id in meta.get("blocked_by", []):
+                if states[target_id] != "done":
+                    raise ValueError(f"Complete prerequisite {target_id} first")
             if not args.owner.strip():
                 raise ValueError("Supply --owner when claiming a task")
             conflicts = [m["id"] for p, m, _ in records
