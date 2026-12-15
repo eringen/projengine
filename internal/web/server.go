@@ -549,11 +549,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 				}
 				p.Keys = keys
 			}
-			root := ""
-			if docs != nil {
-				root = docs.Workspace
-			}
-			p.DeviceScope = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", root, p.User.ID, p.User.CreatedAt))))
+			p.DeviceScope = deviceScope(docs, p.User)
 			p.Opened, _ = store.Opened(c.Request().Context(), p.User.ID)
 			if p.View == "activity" {
 				if err := activity(c, w, store, &p, false); err != nil {
@@ -771,4 +767,12 @@ func ValidateAddress(addr string) (string, error) {
 		return "", fmt.Errorf("listen address must use a private or loopback IP")
 	}
 	return host, nil
+}
+
+func deviceScope(docs *workspace.Documents, user auth.User) string {
+	root := ""
+	if docs != nil {
+		root = docs.Workspace
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", root, user.ID, user.CreatedAt))))
 }

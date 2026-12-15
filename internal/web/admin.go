@@ -91,6 +91,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 	load := func(c echo.Context, perms auth.Permissions) (AdminPage, int, error) {
 		p := adminBase()
 		p.Page.User = perms.User
+		p.Page.DeviceScope = deviceScope(docs, perms.User)
 		p.Page.Perms = perms
 		p.PublishedView = published
 		p.Enabled = enabled
@@ -282,6 +283,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 			p := adminBase()
 			p.Authenticated = ok
 			p.Page.User = perms.User
+			p.Page.DeviceScope = deviceScope(docs, perms.User)
 			p.Page.Perms = perms
 			p.CSRF = pubengine.CsrfToken(c)
 			p.Page.CSRF = p.CSRF
@@ -340,6 +342,7 @@ func mountAdmin(e *echo.Echo, t *template.Template, watcher *workspace.Watcher, 
 		p := adminBase()
 		p.Authenticated = true
 		p.Page.User = perms.User
+		p.Page.DeviceScope = deviceScope(docs, perms.User)
 		p.Page.Perms = perms
 		p.CSRF = pubengine.CsrfToken(c)
 		p.Page.CSRF = p.CSRF

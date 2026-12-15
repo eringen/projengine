@@ -348,7 +348,7 @@
     }
   });
   document.addEventListener('change', event => {
-    if (event.target.closest('#list-tools') || (event.target.closest('#filters') && event.target.tagName === 'SELECT')) {
+    if ((event.target.closest('#list-tools') && event.target.tagName!=='BUTTON') || (event.target.closest('#filters') && event.target.tagName === 'SELECT')) {
       clearTimeout(filterTimer);
       applyFilters(event.target.form);
     }
@@ -1050,14 +1050,11 @@
       for (const key of Object.keys(localStorage)) {
         if (!key.startsWith(scope)) continue;
         const name = key.slice(scope.length);
-        if (all || (name.startsWith('draft:') && !(stored(name,{ }).expires > Date.now()))) remember(name,null);
+        if (all || (name.startsWith('draft:') && !(stored(name,{}).expires > Date.now()))) remember(name,null);
       }
     } catch {}
   }
   cleanStorage();
-  document.addEventListener('submit',event=>{
-    if (event.target.matches('[action="/logout/"]')) cleanStorage(true);
-  });
   let opened = '';
   function syncPersonal(content) {
     document.querySelector('#waiting-count').textContent=content.dataset.waiting;
@@ -1094,9 +1091,11 @@
     const trusted=el('input',{type:'checkbox',checked:stored('trusted',false),'data-recover':'true'});
     const label=el('label',{className:'draft-option'},[trusted,'Recover drafts on this device for 24 hours']);
     form.prepend(label);
+    const cancel=form.querySelector('.task-modal-actions button[type=button]:not([hidden])');
+    cancel?.addEventListener('click',()=>remember(key,null));
     const fields=Array.from(form.elements).filter(f=>f.name && !f.disabled && f.type!=='hidden');
     function persist(){
-      if (!trusted.checked || authExpired) return;
+      if (!trusted.checked || authExpired || !stored('trusted',false)) return;
       const values=Object.fromEntries(fields.map(f=>[f.name,f.value]));
       if (!remember(key,{values,expires:Date.now()+86400000})) {
         trusted.checked=false;
@@ -1122,7 +1121,7 @@
     form.addEventListener('change',persist);
     return () => {
       remember(key,null);
-      remember('defaults',{system:form.elements.system.value,area:form.elements.area.value});
+      if (base==='new') remember('defaults',{system:form.elements.system.value,area:form.elements.area.value});
     };
   }
 
@@ -1208,7 +1207,11 @@
     add('Help','Keyboard shortcuts',()=>commands(true));
     const tasks = visibleTasks();
     for (const name of new Set(tasks.map(t => t[2]))) add('Project',name,()=>go('/?view=board&project='+encodeURIComponent(name)));
-    for (const [id,title] of tasks) add('Task',title,()=>go('/?view=board&task='+encodeURIComponent(id)),id);
+    const recent = stored('recent',[]);
+    for (const [id,title] of tasks) {
+      if (Array.isArray(recent) && recent.includes(id)) add('Recent',title,()=>go('/?view=board&task='+encodeURIComponent(id)),id);
+    }
+    for (const [id,title] of tasks) if (!Array.isArray(recent) || !recent.includes(id)) add('Task',title,()=>go('/?view=board&task='+encodeURIComponent(id)),id);
     let current = 0;
     function select(index) {
       if (!list.children.length) return;
@@ -1252,7 +1255,7 @@
     else if (key==='c' && document.querySelector('[data-open-create]')) openCreateModal();
     else if (key==='/') {
       const input = workspace.querySelector('[name=q]');
-      if (input) input.focus(); else commands();
+      if (input) input.focus(); else talkDOM.methods['open:'](workspace,'/?view=board').then(()=>workspace.querySelector('[name=q]')?.focus());
     } else return;
     event.preventDefault();
   });

@@ -2038,7 +2038,7 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
   .workspace-content { padding-top: 14px; }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 520px) {
   .coast { display: flex; flex-direction: column; align-items: start; }
   .coast .heading-actions { position: static; }
   .coast .heading-copy { max-width: 100%; }
@@ -2096,3 +2096,12 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
 .artifact small{display:block;color:var(--text-secondary);margin-top:5px}
 .tools label{min-width:0}
 .tools [name=stack]{max-width:min(280px,100%)}
+
+/* Keep short work lists within reach on phones. */
+@media(max-width:700px){
+  .workspace-content:is([data-view="list"],[data-view="activity"],[data-view="deliverables"],[data-view="keys"]) .stats{display:none}
+  .tools{gap:8px}
+  .tools :is(input,select){font-size:12px;border-radius:2px}
+  .list-panel{padding:0 10px 10px}
+  .list-line a{font-size:12px}
+}

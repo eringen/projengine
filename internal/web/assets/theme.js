@@ -1,6 +1,14 @@
 /* ProjEngine theme restoration and switcher (MIT License, Copyright (c) 2026 Eringen). */
 (() => {
   'use strict';
+  // Both workspace and administration pages offer sign out.
+  document.addEventListener('submit',event=>{
+    if (!event.target.matches('[action="/logout/"]') || !document.body.dataset.profile) return;
+    const prefix='projengine:'+document.body.dataset.profile+':';
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+    } catch {}
+  });
   const STORAGE_KEY = 'projengine-theme';
   const THEMES = {
     default: 'dark',
