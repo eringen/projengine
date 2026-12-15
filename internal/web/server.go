@@ -568,6 +568,17 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 		})
 	}
 	mountExport(e, w, store)
+	e.GET("/api/templates/", func(c echo.Context) error {
+		perms, _, _, ok := authenticateRequest(c, store)
+		if !ok || !perms.CanCreateAnyTask() || docs == nil {
+			return refuse(c, 403, "Task creation is disabled")
+		}
+		entries, err := docs.TaskTemplates(c.Request().Context())
+		if err != nil {
+			return refuse(c, 422, "Task templates unavailable")
+		}
+		return c.JSON(200, entries)
+	})
 	e.GET("/api/ws/", hub.Handle(publicOrigin))
 	e.POST("/api/opened/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
@@ -637,7 +648,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 	}
 	paths := map[string]bool{
 		"/": true, "/login/": true, "/logout/": true,
-		"/api/view/": true, "/api/snapshot/": true, "/api/ws/": true,
+		"/api/view/": true, "/api/templates/": true, "/api/snapshot/": true, "/api/ws/": true,
 		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,

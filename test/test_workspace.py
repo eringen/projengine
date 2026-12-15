@@ -32,6 +32,19 @@ class WorkspaceTest(unittest.TestCase):
             self.assertTrue((workspace / auto_path).exists())
             subprocess.run(["python3", str(workspace / "tools/tasks.py"), "check"], check=True, capture_output=True)
 
+    def test_named_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "workspace"
+            starter.create(workspace)
+            cmd = ["python3", str(workspace / "tools/tasks.py"), "new", "release",
+                   "--title", "Release", "--system", "demo", "--area", "code", "--template"]
+            for name in ("../task", "release"):
+                self.assertNotEqual(subprocess.run(cmd + [name], capture_output=True).returncode, 0)
+            subprocess.run(cmd + ["release", "--var", "version=v2"], check=True, capture_output=True)
+            body = (workspace / "tasks/inbox/release.md").read_text()
+            self.assertIn("Release v2 on ", body)
+            self.assertNotIn("{{", body)
+
     def test_admin_setup_preserves_private_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             config, state = Path(directory) / "config", Path(directory) / "state"

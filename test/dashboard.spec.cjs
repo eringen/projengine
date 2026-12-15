@@ -1366,3 +1366,24 @@ test('keyboard, list trees, unread tasks and trusted draft recovery across theme
   }
  } finally {await fs.rm(child,{force:true});}
 });
+
+test('tracked templates, deliverables and activity on a phone',async({page})=>{
+ const templates=path.join(dir,'templates','tasks');
+ await fs.mkdir(templates,{recursive:true});
+ const file=path.join(templates,'release.md');
+ await fs.copyFile('examples/workspace/templates/tasks/release.md',file);
+ execFileSync('git',['-C',dir,'add','templates/tasks/release.md']);
+ await page.setViewportSize({width:390,height:900});
+ await loginAs(page);
+ await page.keyboard.press('c');
+ await page.getByLabel('Task template').selectOption('release');
+ await page.getByLabel('version',{exact:true}).fill('v2');
+ await page.getByRole('button',{name:'Apply template'}).click();
+ await expect(page.locator('#create-sec-outcome')).toHaveValue(/Release v2 on \d{4}-\d\d-\d\d/);
+ await page.keyboard.press('Escape');
+ for (const view of ['activity','activity&tab=timeline','deliverables']){
+  await page.goto(base+'/?view='+view);
+  await expect(page.locator('h1')).toHaveText(view==='deliverables'?'Deliverables':'Activity');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ }
+});

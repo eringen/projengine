@@ -498,6 +498,48 @@
     return details;
   }
 
+  async function offerTemplates(form) {
+    let templates;
+    try {
+      const response=await fetch('/api/templates/',{credentials:'same-origin'});
+      if (!response.ok) return;
+      templates=await response.json();
+    } catch {return;}
+    if (!form.isConnected || !Object.keys(templates).length) return;
+    const select=el('select',{'aria-label':'Task template'},[
+      el('option',{value:'',text:'Choose a template…'}),
+      ...Object.keys(templates).map(name=>el('option',{value:name,text:name}))
+    ]);
+    const inputs=el('div',{className:'tools'});
+    const control=el('div',{},[el('label',{},['Template',select]),inputs]);
+    form.querySelector('.task-form-grid').after(control);
+    select.addEventListener('change',()=>{
+      inputs.replaceChildren();
+      if (!select.value) return;
+      const sections=templates[select.value];
+      const pattern=/\{\{([A-Za-z][A-Za-z0-9_]*)\}\}/g;
+      const variables=new Map();
+      for (const text of Object.values(sections)) for (const [,key] of text.matchAll(pattern)) {
+        if (key==='date' || variables.has(key)) continue;
+        const input=el('input',{type:'text',maxlength:200});
+        variables.set(key,input);
+        inputs.append(el('label',{},[key,input]));
+      }
+      inputs.append(el('button',{type:'button',className:'secondary-button',text:'Apply template',onClick:()=>{
+        for (const input of variables.values()) if (!input.value.trim()) {input.focus();return;}
+        const fields=Object.entries(sections).filter(([key,value])=>value && form.elements['section_'+key]);
+        if (fields.some(([key])=>form.elements['section_'+key].value.trim()) && !confirm('Replace the matching section text with the template?')) return;
+        const today=new Date();
+        const date=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+        for (const [key,value] of fields) {
+          const field=form.elements['section_'+key];
+          field.value=value.replace(pattern,(_,k)=>k==='date'?date:variables.get(k).value);
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+      }}));
+    });
+  }
+
   function openCreateModal() {
     if (!modalHost) return;
     const content = workspace.querySelector('.workspace-content');
@@ -518,7 +560,7 @@
     const { field: areaField } = buildAreaField(defaults.area || 'code', 'create-task-area');
     const projectField = buildProjectField(projects, defaultProject, isAdmin, 'create-task-system');
 
-    const sectionFields = ['Outcome', 'Context', 'Scope', 'Approach', 'Completion checks'].map(name => {
+    const sectionFields = SECTIONS.map(name => {
       const id = 'create-sec-' + name.toLowerCase().replace(/\s+/g, '-');
       return el('label', { className: 'task-section-field', for: id }, [
         el('span', { text: name }),
@@ -588,6 +630,7 @@
     ]);
 
     modalHost.replaceChildren(overlay);
+    offerTemplates(form);
     titleInput.focus({ preventScroll: true });
   }
 

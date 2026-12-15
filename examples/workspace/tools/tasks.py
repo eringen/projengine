@@ -224,12 +224,40 @@ def check():
     print("This structural check does not prove that completion evidence is true or sufficient.")
 
 
+def template_body(name, variables):
+    if not SLUG.fullmatch(name):
+        raise ValueError("Use a lowercase template slug.")
+    path = ROOT / "templates" / "tasks" / (name + ".md")
+    if any(p.is_symlink() for p in (path.parent.parent, path.parent, path)) or not path.is_file():
+        raise ValueError("Task template unavailable")
+    if path.stat().st_size > 65536:
+        raise ValueError("Task template exceeds 64 KiB")
+    values = {"date": date.today().isoformat()}
+    for item in variables:
+        key, sep, value = item.partition("=")
+        if not sep or not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", key) or key in values or not value.strip() or len(value) > 200 or len(value.splitlines()) != 1 or value != value.rstrip("\r\n"):
+            raise ValueError("Supply each named --var key=value once, on one line.")
+        values[key] = value
+
+    def expand(match):
+        key = match.group(1)
+        if key not in values:
+            raise ValueError(f"Missing --var {key}=value")
+        return values[key]
+
+    source = path.read_text(encoding="utf-8")
+    body = "\n" + "\n\n".join("## " + key + "\n\n" + section(source, key) for key in SECTIONS)
+    return re.sub(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}", expand, body) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Show the queue without changing files")
     sub.add_parser("check", help="Validate task structure and active ownership")
     new = sub.add_parser("new", help="Capture a task in inbox")
+    new.add_argument("--template")
+    new.add_argument("--var", action="append", default=[])
     new.add_argument("id", nargs="?", default="")
     for key in ("title", "area", "system"):
         new.add_argument("--" + key, required=True)
@@ -274,8 +302,13 @@ def main():
             meta = {"id": task_id, "title": args.title, "area": args.area,
                     "system": args.system, "owner": "", "created": date.today().isoformat(),
                     "updated": date.today().isoformat()}
-            template = (ROOT / "templates" / "task.md").read_text(encoding="utf-8")
-            body = template.split("---\n", 2)[2]
+            if args.template:
+                body = template_body(args.template, args.var)
+            else:
+                if args.var:
+                    raise ValueError("--var requires --template")
+                template = (ROOT / "templates" / "task.md").read_text(encoding="utf-8")
+                body = template.split("---\n", 2)[2]
             path = ROOT / "tasks" / "inbox" / f"{task_id}.md"
             validate(path, meta, body)
             write_task(path, meta, body)
