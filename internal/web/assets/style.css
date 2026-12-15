@@ -1873,8 +1873,8 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 }
 @media (max-width: 520px) {
   .workspace-content { padding: 22px 14px; }
-  .topbar { padding: 10px 14px; font-size: 10px; flex-wrap: wrap; gap: 8px; }
-  .topbar-right { width: 100%; justify-content: space-between; gap: 8px; }
+  .topbar { padding: 8px 12px; font-size: 10px; flex-wrap: wrap; gap: 6px; }
+  .topbar-right { width: 100%; justify-content: space-between; gap: 6px; }
   .theme-label {
     position: absolute;
     width: 1px;
@@ -1886,11 +1886,11 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
     white-space: nowrap;
     border: 0;
   }
-  .theme-picker select { font-size: 10px; padding: 5px 8px; max-width: 132px; }
+  .theme-picker select { font-size: 10px; padding: 4px 6px; max-width: 126px; }
   .avatar { display: none; }
-  .topbar-right .connection { font-size: 9px; padding: 5px 8px; }
-  .user-badge { font-size: 9px; padding: 4px 8px; max-width: 110px; }
-  .topbar-signout { font-size: 9px; padding: 5px 8px; }
+  .topbar-right .connection { font-size: 9px; padding: 4px 7px; }
+  .user-badge { font-size: 9px; padding: 4px 7px; max-width: 104px; }
+  .topbar-signout { font-size: 9px; padding: 4px 7px; }
   .publish-banner { flex-direction: column; align-items: flex-start; }
   .task-modal { padding: 18px 16px; width: 96vw; }
   .task-form-grid, .form-row-grid, .form-row-grid.two-col { grid-template-columns: 1fr; }
@@ -2053,24 +2053,27 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 }
 .coast {
   min-height: 160px;
-  padding: 20px 24px;
+  padding: 18px 24px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: center;
   justify-items: start;
-  gap: 14px;
+  gap: 12px;
   border: 1px solid var(--line);
   margin-bottom: 16px;
 }
 .coast.coast-compact {
-  --coast-w: 448px;
-  --coast-h: 112px;
-  min-height: 112px;
-  padding: 14px 22px;
-  gap: 10px;
+  --coast-w: 512px;
+  --coast-h: 128px;
+  min-height: 128px;
+  padding: 12px 20px;
+  gap: 8px;
 }
+.coast.coast-compact .eyebrow { margin-bottom: 5px; }
+.coast.coast-compact .intro { margin-top: 6px; line-height: 1.5; }
+.coast.coast-compact .heading-actions :is(.primary-button, .secondary-button) { padding: 8px 12px; }
 .coast > * { position: relative; z-index: 1; }
-.coast .eyebrow { margin-bottom: 8px; }
+.coast .eyebrow { margin-bottom: 6px; }
 .heading-copy { max-width: 100%; overflow-wrap: anywhere; }
 .coast .heading-actions { justify-content: start; gap: 10px; }
 .coast .source-stamp { text-align: left; }
@@ -2090,12 +2093,12 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
     --coast-h: 140px;
     min-height: 140px;
     padding: 16px 18px;
-    gap: 12px;
+    gap: 10px;
   }
   .coast.coast-compact {
-    --coast-w: 384px;
-    --coast-h: 96px;
-    min-height: 98px;
+    --coast-w: 448px;
+    --coast-h: 112px;
+    min-height: 112px;
     padding: 12px 16px;
     gap: 8px;
   }
@@ -2289,6 +2292,11 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
   .queue-tabs a { padding: 5px 7px; gap: 4px; font-size: 11px; }
   .workspace-content { padding-top: 14px; }
 }
+@media (max-width: 520px) {
+  .queue-tabs { gap: 2px; row-gap: 4px; }
+  .queue-tabs a { padding: 4px 5px; gap: 3px; font-size: 10px; min-height: 28px; }
+  .queue-tabs a span { padding: 0 4px; font-size: 9px; }
+}
 
 .children,.triage {margin:12px 0;font-size:13px;overflow-wrap:anywhere}
 .children summary,.triage summary {padding:10px 0;cursor:pointer;font-weight:650;color:var(--accent-text)}
@@ -2360,7 +2368,7 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .page-heading .filter-summary{display:block;margin-top:8px;color:var(--text-secondary);text-shadow:none;text-transform:none;font:500 13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
 @media(min-width:701px){
   .coast .heading-copy{max-width:50%}
-  .coast.coast-compact .heading-copy{max-width:58%}
+  .coast.coast-compact .heading-copy{max-width:54%}
 }
 @media(max-width:700px){
   .coast .heading-copy, .coast.coast-compact .heading-copy{max-width:100%}
