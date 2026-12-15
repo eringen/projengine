@@ -1433,3 +1433,48 @@ test('filtered titles follow live navigation, search, projects and reset',async(
   await expect(page).toHaveTitle(/Search “readme”/);
  } finally {await fs.rm(file,{force:true});}
 });
+
+test('16-bit pixel assets, geometry, reduced motion, and compact views stay unified',async({page})=>{
+ for (const [asset,type] of [['/public/icons.svg','image/svg+xml'],['/public/coast-full.png','image/png']]) {
+  const res=await fetch(base+asset);
+  expect(res.status,asset).toBe(200);
+  expect(res.headers.get('content-type')||'',asset).toContain(type);
+ }
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto(base+'/login/');
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.login-coast'),'::before').backgroundImage)).toContain('coast-full.png');
+
+ await loginAs(page);
+ await page.goto(base+'/?view=board');
+ await expect(page.locator('.page-heading.coast.coast-compact')).toBeVisible();
+ await expect(page.locator('.sidebar nav .nav-icon').first()).toBeVisible();
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.task-card')).borderRadius)).toBe('2px');
+
+ await page.keyboard.press('Control+k');
+ await expect(page.locator('.commands')).toBeVisible();
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.commands')).borderRadius)).toBe('2px');
+ await page.keyboard.press('Escape');
+
+ await page.goto(base+'/?view=projects');
+ const progress=page.locator('.pixel-progress[role="progressbar"]').first();
+ await expect(progress).toBeVisible();
+ await expect(progress).toHaveAttribute('aria-valuenow',/^\d+$/);
+
+ await page.goto(base+'/?view=workflow');
+ await expect(page.locator('.workflow-diagram svg rect.flow-box').first()).toHaveAttribute('rx','2');
+
+ await page.goto(base+'/admin/?section=team');
+ await expect(page.locator('.page-heading.coast.coast-compact')).toBeVisible();
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.user-row')).borderRadius)).toBe('2px');
+
+ await page.emulateMedia({reducedMotion:'reduce'});
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.coast'),'::after').animationName)).toBe('none');
+ await page.emulateMedia({reducedMotion:'no-preference'});
+
+ await page.setViewportSize({width:390,height:844});
+ for (const route of ['/?view=board','/?view=projects','/?view=workflow','/admin/?section=team']) {
+  await page.goto(base+route);
+  expect(await page.evaluate(()=>getComputedStyle(document.querySelector('.coast'),'::before').backgroundImage),route).toContain('coast-full.png');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route).toBe(true);
+ }
+});
