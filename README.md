@@ -70,8 +70,8 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   the writer immediately after a confirmed save and notify authorized viewers
   without idle browser polling, while keeping open dialogs, filters, drags, and
   unsaved drafts intact (with automatic fallback polling during outages).
-- **Project and activity views:** progress by project, recent task commits
-  (hidden from restricted-visibility viewers), and readable handoffs.
+- **Project and activity views** show progress, a permission-filtered ledger,
+  CSV export, claim timelines and linked deliverables.
 - **An interactive workflow diagram:** live counts, stage links, and the
   Markdown guides behind the process.
 - **Human guidance editing:** preferences, rules, and workflows with previews,
@@ -286,6 +286,107 @@ validate the candidate tree before committing. Direct Git pushes bypass web
 checks. Run the helper before pushing, and review transitions separately since
 a single checkout cannot establish which task entered Active most recently.
 
+## Finding work
+
+Press **⌘K** or **Ctrl+K** to open commands. Search by task title, ID,
+abbreviation or project. Use the arrow keys and Enter to select a result.
+Press **C** to create, **/** to search and **?** for help. Shortcuts pause
+inside text fields and dialogs.
+
+**Board** and **List** share the selected project, owner, state and search.
+The heading, breadcrumb and browser tab identify the current filters. List
+adds sort order, work mode, tag, blocked status and update dates. Group by
+parent for expandable task trees. Filtering a parent out keeps matching
+children visible. Subtask counts cover direct children across the visible
+snapshot. Dates are calendar days in UTC because task metadata has no time
+of day. Today, 3, 7 and 30 days include today. Custom bounds are inclusive.
+
+**Attention** separates unscoped Inbox and stale work from requests for a
+decision. Stale means over 7 days since an Active update or over 14 for
+Inbox. Manual waits show their age when a start date exists.
+
+Unread dots compare the task's state and revision to the last version you
+opened, stored in the private auth database. Recent task IDs and the last
+successful creation's project and area are local to this browser and account.
+Drafts stay in memory unless you enable recovery on a trusted device.
+Recovery stores unencrypted form fields in local storage for up to 24 hours,
+scoped to the account, workspace and task version. Reopen the same form to
+recover. Saving, cancelling, opting out or signing out clears saved drafts
+for the relevant form or profile. Expired drafts are discarded on the next
+visit. Treat browser storage and the private database as sensitive.
+
+## Activity and deliverables
+
+The **Ledger** combines recent first-parent Git task changes and private
+SQLite events. Filter by project, actor, action or UTC date. Export CSV
+includes all matching pages and records the export in the admin audit log.
+The window covers up to 1,500 task commits and 10,000 recent audit entries.
+The Git reader caps raw history at 8 MiB and blobs at 32 MiB. A warning
+indicates missing Git history. In that case the export has only audit rows.
+Git and web entries can describe different stages of the same save.
+
+History checks the project in both revisions. Transfers across projects and
+malformed snapshots are omitted. Project-restricted users see Git rows with
+an anonymous Git actor and no commit IDs. Account and team events are
+admin-only. **Timeline** shows 7 or 30 days of claims from recorded Git
+transitions, grouped by owner or project. Claims may include idle time.
+Changes between commits and claims outside the history window can be absent.
+
+**Deliverables** collects references from Result, Evidence and Handoff.
+Filter by project, task subtree and type. Open the source task for a rendered
+preview. The shelf recognizes up to 100 references per section, including
+HTTP links, pull requests, issues, Markdown paths and commit-like identifiers.
+Only tracked, readable workspace documents get internal links. Authorized
+readers also see unfiltered records under handoffs, systems and history.
+Short hashes are text references and may be ambiguous.
+
+## Reusable task templates
+
+Put shared Markdown sections in `templates/tasks/<slug>.md`. Use standard
+task headings, `{{date}}` and single-line named variables such as
+`{{version}}`. The browser offers tracked templates to task creators across
+projects. Keep them free of private project data. Each template is limited
+to 64 KiB, with at most 100 templates and 1 MiB total in the browser.
+Choose **New task**, select a template and apply it before saving. The
+starter also supports the same release checklist from the command line.
+
+```sh
+python3 tools/tasks.py new --title "Release v2" --area code --system demo \
+  --template release --var version=v2
+```
+
+Templates supply section content only. Scheduling stays external. Failed
+task writes return `error`, `code`, `boundary`, `whoCanAct` and `nextStep`
+in JSON. The starter helper writes validation errors to standard error.
+
+## Optional agent access
+
+Start with `-api-tokens` to enable **API tokens** at `/?view=keys`.
+Tokens are disabled by default. Select one project, choose optional creation
+and handoff access, then copy the token once into a secure store. Each
+token expires in 30 days. Only its digest is stored. Revoke it from the
+same page. Disabling its account or resetting the password removes tokens.
+
+Use HTTPS on a private network. Send `Authorization: Bearer <token>` to
+`/api/agent/` without cookies, Origin or query parameters. GET returns only
+that project's tasks, availability and attention entries. POST accepts
+a JSON object with `Content-Type: application/json`. Example requests follow.
+
+```json
+{"action":"create","title":"Check release notes","area":"docs","outcome":"Review the change list."}
+```
+
+```json
+{"action":"handoff","id":"review","expected_state":"active","expected_revision":"<current task revision>","handoff":"Reviewed. Next, verify the examples."}
+```
+
+Handoff replaces that section. Read the current text and preserve what is
+still relevant. Use headings of level three or deeper and omit HTML comments.
+The owner needs current edit access for writes. Tokens cannot move tasks,
+set owners or choose the actor. Audit rows record the token ID and account.
+The workspace's existing publication mode still applies. Check `published`
+and `publishFailed` on successful writes.
+
 ## Teams, permissions, and editing instructions
 
 Provision bootstrap credentials outside Git, then start ProjEngine:
@@ -408,6 +509,7 @@ existing workflow or arrange a separate, reviewed synchronization mechanism.
 | `-listen` | `127.0.0.1:8092` | Explicit loopback or private address |
 | `-hosts` | `localhost,127.0.0.1` | Allowed HTTP hostnames; listen IP is also allowed |
 | `-public-origin` | disabled | Explicit HTTPS origin for a private TLS proxy; secure cookies & redirects |
+| `-api-tokens` | off | Enable project-scoped personal tokens and the agent endpoint |
 | `-auth-db` | `~/.local/state/projengine/auth.db` | Private SQLite database for users, teams, and sessions (outside workspace) |
 | `-admin-user` | `admin` | Bootstrap admin username when `-admin-password-file` is supplied |
 | `-admin-password-file` | disabled | Private bootstrap admin password file (mode 600) |
