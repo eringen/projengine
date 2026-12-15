@@ -122,7 +122,7 @@
     });
     const bc = document.querySelector('#breadcrumb');
     if (bc) {
-      bc.textContent = ({ overview: 'Overview', board: 'Task board', projects: 'Projects', activity: 'Activity', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
+      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
     }
     if (!authExpired) {
       const online = content.dataset.available === 'true';
@@ -139,6 +139,7 @@
       if (wsConnected && connError) connError.hidden = true;
     }
     applyFeedback();
+    syncTree();
 
     const dialog = workspace.querySelector('.detail-panel');
     if (!modalOpen) {
@@ -283,8 +284,39 @@
   }
 
   // Filters & navigation
+  const collapsed = new Set();
+  function syncTree() {
+    workspace.querySelectorAll('[data-fold]').forEach(group => {
+      group.open = !collapsed.has(group.dataset.fold);
+      let hiddenBelow = Infinity;
+      group.querySelectorAll('.list-line').forEach(row => {
+        const depth = Number(row.dataset.depth);
+        row.hidden = depth > hiddenBelow;
+        if (row.hidden) return;
+        const folded = collapsed.has('task-' + row.dataset.taskId);
+        hiddenBelow = folded ? depth : Infinity;
+        const toggle = row.querySelector('.tree-toggle');
+        if (toggle) {
+          toggle.setAttribute('aria-expanded', String(!folded));
+          toggle.textContent = folded ? '▸' : '▾';
+        }
+      });
+    });
+  }
+  workspace.addEventListener('click', event => {
+    const toggle = event.target.closest('.tree-toggle, [data-fold] > summary');
+    if (!toggle) return;
+    event.preventDefault();
+    const key = toggle.parentNode.dataset.fold || 'task-' + toggle.parentNode.dataset.taskId;
+    if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+    syncTree();
+  });
+
   function applyFilters(form) {
-    const query = new URLSearchParams(new FormData(form));
+    const query = new URLSearchParams(new FormData(document.querySelector('#filters')));
+    const options = document.querySelector('#list-tools');
+    if (options) for (const [name,value] of new FormData(options)) query.set(name, value);
+    if (query.get('updated') !== 'custom') {query.delete('from'); query.delete('to');}
     for (const [key, value] of Array.from(query)) if (!value) query.delete(key);
     if (query.get('state') === 'claimable') {
       query.delete('state');
@@ -302,7 +334,7 @@
   }
 
   document.addEventListener('submit', event => {
-    if (event.target.id !== 'filters') return;
+    if (!event.target.matches('#filters,#list-tools')) return;
     event.preventDefault();
     clearTimeout(filterTimer);
     applyFilters(event.target);
@@ -314,7 +346,7 @@
     }
   });
   document.addEventListener('change', event => {
-    if (event.target.closest('#filters') && event.target.tagName === 'SELECT') {
+    if (event.target.closest('#list-tools') || (event.target.closest('#filters') && event.target.tagName === 'SELECT')) {
       clearTimeout(filterTimer);
       applyFilters(event.target.form);
     }

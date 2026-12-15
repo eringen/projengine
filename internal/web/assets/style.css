@@ -2047,3 +2047,20 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
 .children,.triage {margin:12px 0;font-size:13px;overflow-wrap:anywhere}
 .children summary,.triage summary {padding:10px 0;cursor:pointer;font-weight:650;color:var(--accent-text)}
 .triage {border-top:1px solid var(--line)}
+
+.queue-tabs,.tools{flex-wrap:wrap}
+.tools{display:flex;align-items:end;gap:10px;padding:0 0 16px}
+.tools label{display:grid;gap:4px;font-size:12px;color:var(--text-secondary);max-width:100%}
+.tools :is(select,input){font:inherit;color:var(--ink);background:var(--input-bg);padding:7px;border:1px solid var(--control-border);border-radius:6px;height:34px;min-width:0;max-width:100%}
+.list-panel summary{cursor:pointer;text-transform:capitalize;padding:12px 0;font-size:14px;font-weight:650}
+.list-line:not([hidden]){display:grid;grid-template-columns:24px 1fr;align-items:center;padding-left:min(calc(var(--indent) * 14px),15%);border-top:1px solid var(--line)}
+.list-line:hover{background:var(--surface-elevated)}
+.list-line a{display:grid;grid-template-columns:10px minmax(0,1fr) 18% 16% 88px;align-items:center;gap:10px;min-width:0;font-size:13px;padding:9px 0;overflow-wrap:anywhere}
+.list-line .project-tag{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tree-toggle{color:var(--accent-text);background:none;border:0;cursor:pointer;padding:6px 0}
+@media(max-width:850px){
+.list-line a{grid-template-columns:10px minmax(0,1fr) minmax(0,1fr);gap:5px}
+.list-line strong{grid-column:2/-1}
+.list-line .project-tag{grid-column:2}
+.list-line time{display:none}
+}

@@ -25,7 +25,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html login.html workflow.html assets/*
+//go:embed templates.html admin.html login.html workflow.html list.html assets/*
 var files embed.FS
 
 type Config struct {
@@ -52,6 +52,8 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	Groups                            []ListGroup
+	Options                           url.Values
 	Rollup                            map[string]*Progress
 	Stale, Unscoped                   []workspace.Task
 	AdminPage                         bool
@@ -83,7 +85,7 @@ type Page struct {
 }
 
 func (p Page) Link(values ...string) string {
-	q := url.Values{}
+	q := viewOptions(p.Options)
 	if p.View != "overview" {
 		q.Set("view", p.View)
 	}
@@ -226,7 +228,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 	}
 	switch p.View {
-	case "board", "projects", "activity", "workflow":
+	case "board", "list", "projects", "activity", "workflow":
 	default:
 		p.View = "overview"
 	}
@@ -246,6 +248,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 			active[t.System] = t.ID
 		}
 	}
+	p.Options = viewOptions(q)
 	p.progress()
 	now := time.Now()
 	query := strings.ToLower(p.Query)
@@ -286,7 +289,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		if p.System != "" && t.System != p.System || p.Owner != "" && t.Owner != p.Owner || p.State != "" && t.State != p.State {
 			continue
 		}
-		if query != "" && !matchesSearch(t, query) {
+		if !p.matchesOptions(t, now) || query != "" && !matchesSearch(t, query) {
 			continue
 		}
 		if p.Attention != "" {
@@ -322,6 +325,10 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		default:
 			p.EmptyReason = "No tasks can be claimed yet. See all Ready tasks for the reasons."
 		}
+	}
+	p.sortTasks()
+	if p.View == "list" {
+		p.makeList()
 	}
 	for _, g := range groups {
 		g.Percent = g.Done * 100 / g.Total
@@ -374,6 +381,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 		cfg.WorkspaceName = "Workspace"
 	}
 	templates, err := template.New("app").Funcs(template.FuncMap{
+		"choices":       strings.Fields,
 		"workspaceName": func() string { return cfg.WorkspaceName },
 		"cardData": func(p Page, t workspace.Task) any {
 			return struct {
@@ -433,7 +441,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			}
 			return out
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html")
+	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html")
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,37 @@
+{{define "list"}}
+{{$v:=.Options}}
+<form class="tools" id="list-tools" aria-label="List options">
+  <label>Group<select name="group">
+    {{range choices "status project owner parent none"}}<option {{if eq ($v.Get "group") .}}selected{{end}}>{{.}}</option>{{end}}
+  </select></label>
+  <label>Sort<select name="sort">
+    {{range choices "updated created priority title"}}<option {{if eq ($v.Get "sort") .}}selected{{end}}>{{.}}</option>{{end}}
+  </select></label>
+  <label>Order<select name="dir"><option value="desc">Descending</option><option value="asc" {{if eq ($v.Get "dir") "asc"}}selected{{end}}>Ascending</option></select></label>
+  <label>Updated<select name="updated"><option value="">Any date</option><option value="1d" {{if or (eq ($v.Get "updated") "1d") (eq ($v.Get "updated") "24h")}}selected{{end}}>Today</option>
+    {{range choices "3d 7d 30d custom"}}<option {{if eq ($v.Get "updated") .}}selected{{end}}>{{.}}</option>{{end}}
+  </select></label>
+  {{if eq ($v.Get "updated") "custom"}}<label>From<input type="date" name="from" value="{{$v.Get "from"}}"></label><label>To<input type="date" name="to" value="{{$v.Get "to"}}"></label>{{end}}
+  <label>Mode<select name="mode"><option value="">All modes</option>{{range choices "execute plan research"}}<option {{if eq ($v.Get "mode") .}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Tag<input name="tag" size="10" placeholder="Any tag" value="{{$v.Get "tag"}}"></label>
+  <label>Waiting<select name="blocked"><option value="">All tasks</option><option value="1" {{if eq ($v.Get "blocked") "1"}}selected{{end}}>Blocked</option></select></label>
+  <button class="secondary-button">Apply</button>
+</form>
+<section class="panel list-panel">
+{{range .Groups}}
+<details open data-fold="group-{{.Name}}">
+  <summary>{{.Name}} <span class="count">{{len .Rows}}</span></summary>
+  {{range .Rows}}
+  <div class="list-line" data-depth="{{.Depth}}" data-morph-key="row-{{.ID}}" data-task-id="{{.ID}}" style="--indent:{{.Depth}}">
+    {{if .Branch}}<button class="tree-toggle" type="button" aria-expanded="true" aria-label="Toggle subtasks of {{.Title}}">▾</button>{{else}}<span></span>{{end}}
+    <a href="{{$.Link "task" .ID}}" sender="dashboard open: {{$.Link "task" .ID}}">
+      <span class="dot {{.State}}" title="{{.State}}"></span>
+      <strong>{{.Title}}{{with index $.Rollup .ID}} <small>{{.Done}}/{{len .Children}}</small>{{end}}{{if index $.Waits .ID}} · waiting{{end}}</strong>
+      <span class="project-tag">{{.System}}</span><span>{{if .Owner}}{{.Owner}}{{else}}—{{end}}</span><time>{{.Updated}}</time>
+    </a>
+  </div>
+  {{end}}
+</details>
+{{else}}<p class="empty">No tasks match these filters.</p>{{end}}
+</section>
+{{end}}
