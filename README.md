@@ -72,6 +72,10 @@ Git sync service. Linux and macOS are supported; the file locks use Unix APIs.
   the writer immediately after a confirmed save and notify authorized viewers
   without idle browser polling, while keeping open dialogs, filters, drags, and
   unsaved drafts intact (with automatic fallback polling during outages).
+- **[Follow projects and assignees](docs/following.md)** from a task or
+  filtered heading. A private live feed shows matching tasks once, with
+  unread counts. An optional workspace directory groups related systems
+  and recognizes recurring owners without changing task files.
 - **Project and activity views** show progress, a permission-filtered ledger,
   CSV export, claim timelines and linked deliverables.
 - **An interactive workflow diagram:** live counts, stage links, and the
@@ -107,7 +111,7 @@ flowchart LR
 
 **Files are the source of truth.** The server scans the task folders every
 second, including uncommitted local edits. A task's folder determines its
-status. Its `system` field determines its project, and `owner` records who has
+status. Its `system` field selects the exact work area, and `owner` records who has
 claimed it. Git task history refreshes every ten seconds. With
 `-published-repo`, the reader instead checks the published branch every second,
 loads tasks and history from the same immutable commit, and caches unchanged
