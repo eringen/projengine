@@ -78,7 +78,9 @@ test('published board and open details follow pushes while the checkout is locke
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(await page.evaluate(() => window.keptPublishedBoard)).toBe(true);
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(oldHead);
+    await expect(page.locator('[data-morph-key="checkout-behind"]')).toBeVisible();
     await stop(holder); holder = null; sync();
+    await expect(page.locator('[data-morph-key="checkout-behind"]')).toHaveCount(0);
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
     expect(await save('README.md')).toBe(200);
     expect(git(checkout, 'status', '--porcelain')).toBe('');

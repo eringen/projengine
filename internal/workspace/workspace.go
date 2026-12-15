@@ -58,6 +58,7 @@ type Snapshot struct {
 	SyncState         string    `json:"syncState,omitempty"`
 	Source            string    `json:"source"`
 	PublishedCommit   string    `json:"publishedCommit,omitempty"`
+	CheckoutBehind    bool      `json:"-"`
 	CheckoutSyncState string    `json:"checkoutSyncState,omitempty"`
 }
 
@@ -328,6 +329,9 @@ func (w *Watcher) Refresh(ctx context.Context) {
 			fresh.SyncState = "unavailable"
 		}
 		fresh.CheckoutSyncState, _ = readSyncStatus(w.SyncStatusFile)
+		// A checkout fast-forward may restore claimability without a new push.
+		head, headErr := runGit(ctx, w.path, "rev-parse", "--verify", "HEAD^{commit}")
+		fresh.CheckoutBehind = headErr != nil || strings.TrimSpace(head) != fresh.PublishedCommit
 	}
 	if syncWarning != "" {
 		fresh.Warnings = append(fresh.Warnings, syncWarning)
@@ -351,7 +355,7 @@ func (w *Watcher) Refresh(ctx context.Context) {
 	w.current = fresh
 	cb := w.onChange
 	w.mu.Unlock()
-	if cb != nil && prev.Revision != "" && prev.Revision != fresh.Revision {
+	if cb != nil && prev.Revision != "" && (prev.Revision != fresh.Revision || prev.CheckoutBehind != fresh.CheckoutBehind) {
 		cb(prev, fresh)
 	}
 }
