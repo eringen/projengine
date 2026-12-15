@@ -1,5 +1,6 @@
 {{define "list"}}
 {{$v:=.Options}}
+<button type="button" class="secondary-button list-toggle" aria-expanded="false" aria-controls="list-tools">Group, sort &amp; filter</button>
 <form class="tools" id="list-tools" aria-label="List options">
   <label>Group<select name="group">
     {{range choices "status project owner parent none"}}<option {{if eq ($v.Get "group") .}}selected{{end}}>{{.}}</option>{{end}}

@@ -293,7 +293,9 @@
 
   // Filters & navigation
   const collapsed = new Set();
+  let listToolsOpen = false;
   function syncTree() {
+    workspace.querySelector('.list-toggle')?.setAttribute('aria-expanded', String(listToolsOpen));
     workspace.querySelectorAll('[data-fold]').forEach(group => {
       group.open = !collapsed.has(group.dataset.fold);
       let hiddenBelow = Infinity;
@@ -312,6 +314,12 @@
     });
   }
   workspace.addEventListener('click', event => {
+    const options = event.target.closest('.list-toggle');
+    if (options) {
+      listToolsOpen = !listToolsOpen;
+      options.setAttribute('aria-expanded', String(listToolsOpen));
+      return;
+    }
     const toggle = event.target.closest('.tree-toggle, [data-fold] > summary');
     if (!toggle) return;
     event.preventDefault();

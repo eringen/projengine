@@ -1525,3 +1525,21 @@ test('the mobile workflow exposes all four stages without horizontal scrolling',
  await expect(page.locator('#state-filter')).toHaveValue('active');
  await expect(page.locator('.selected-stage')).toHaveAttribute('data-column-state','active');
 });
+
+test('mobile list controls stay open through filtering and adapt to desktop',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await loginAs(page,adminUser,password,base+'/?view=list');
+ const toggle=page.locator('.list-toggle');
+ const tools=page.locator('#list-tools');
+ await expect(tools).toBeHidden();
+ await toggle.click();
+ await tools.locator('[name=updated]').selectOption('custom');
+ await expect(tools.locator('[name=from]')).toBeVisible();
+ await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await toggle.click();
+ await expect(tools).toBeHidden();
+ await page.setViewportSize({width:1280,height:900});
+ await expect(toggle).toBeHidden();
+ await expect(tools).toBeVisible();
+ await expect(tools.locator('[name=updated]')).toHaveValue('custom');
+});

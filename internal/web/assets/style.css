@@ -2349,6 +2349,14 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .children summary,.triage summary {padding:10px 0;cursor:pointer;font-weight:650;color:var(--accent-text)}
 .triage {border-top:1px solid var(--line)}
 
+.list-toggle { display: none; }
+@media (max-width: 700px) {
+  .js .list-toggle { display: flex; justify-content: space-between; width: 100%; margin-bottom: 12px; min-height: 36px; }
+  .js .list-toggle[aria-expanded="false"] + #list-tools { display: none; }
+  .list-toggle::after { content: "+"; }
+  .list-toggle[aria-expanded="true"]::after { content: "−"; }
+  #list-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); }
+}
 .queue-tabs,.tools{flex-wrap:wrap}
 .tools{display:flex;align-items:end;gap:10px;padding:0 0 16px}
 .tools label{display:grid;gap:5px;font-family:var(--console);font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);min-width:0;max-width:100%}
