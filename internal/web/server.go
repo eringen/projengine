@@ -26,7 +26,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html login.html workflow.html list.html assets/*
+//go:embed templates.html admin.html login.html workflow.html list.html activity.html assets/*
 var files embed.FS
 
 type Config struct {
@@ -53,6 +53,7 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	Activity                          Activity
 	DeviceScope                       string
 	Opened                            map[string]string
 	Groups                            []ListGroup
@@ -444,7 +445,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			}
 			return out
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html")
+	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html")
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +533,11 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			}
 			p.DeviceScope = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", root, p.User.ID, p.User.CreatedAt))))
 			p.Opened, _ = store.Opened(c.Request().Context(), p.User.ID)
+			if p.View == "activity" {
+				if err := activity(c, w, store, &p, false); err != nil {
+					return err
+				}
+			}
 			p.CSRF = pubengine.CsrfToken(c)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {
@@ -557,6 +563,7 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			return c.JSON(200, map[string]string{"status": "ok"})
 		})
 	}
+	mountExport(e, w, store)
 	e.GET("/api/ws/", hub.Handle(publicOrigin))
 	e.POST("/api/opened/", func(c echo.Context) error {
 		perms, _, _, ok := authenticateRequest(c, store)
@@ -627,7 +634,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 	paths := map[string]bool{
 		"/": true, "/login/": true, "/logout/": true,
 		"/api/view/": true, "/api/snapshot/": true, "/api/ws/": true,
-		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true,
+		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
 		"/public/app.js": true, "/public/style.css": true,
@@ -643,7 +650,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
 		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
-		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true,
+		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
 	}
 	getAndPost := map[string]bool{
 		"/login/": true, "/api/tasks/": true,
