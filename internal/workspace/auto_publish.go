@@ -25,6 +25,12 @@ func (d *Documents) AutoPublisher(ctx context.Context, pub *Published, name, ema
 	}
 	publisher := &TaskPublisher{}
 	publisher.check = func(old, next Task) error {
+		claim := next.State == "active" && old.State != "active"
+		// In manual mode ordinary drafts can be saved while waiting for sync.
+		// Only claims must be valid against both snapshots before writing.
+		if d.AutoPublishKey == "" && !claim {
+			return nil
+		}
 		snap, err := pub.Read(ctx)
 		if err != nil {
 			return ErrPublishConflict
@@ -34,7 +40,7 @@ func (d *Documents) AutoPublisher(ctx context.Context, pub *Published, name, ema
 		if old.ID != "" {
 			original, ok := IndexTasks(snap.Tasks)[old.ID]
 			if !ok || original.Revision != old.Revision || original.State != old.State {
-				if next.State == "active" && old.State != "active" {
+				if claim {
 					return ErrPublishConflict
 				}
 				// Explicit local edits may build on a previous draft. The save
@@ -42,10 +48,8 @@ func (d *Documents) AutoPublisher(ctx context.Context, pub *Published, name, ema
 				return nil
 			}
 		}
-		if d.AutoPublishKey != "" || (next.State == "active" && old.State != "active") {
-			if err := validateEdit(snap.Tasks, old, next); err != nil {
-				return err
-			}
+		if err := validateEdit(snap.Tasks, old, next); err != nil {
+			return err
 		}
 		head, err := runGit(ctx, d.Workspace, "rev-parse", "HEAD^{commit}")
 		if err != nil || strings.TrimSpace(head) != snap.PublishedCommit {

@@ -89,6 +89,8 @@ test.beforeAll(async()=>{
  await fs.writeFile(path.join(configDir,'password'),password,{mode:0o600});
  await fs.writeFile(path.join(configDir,'session'),'browser-test-session-secret-separate-long-enough',{mode:0o600});
  base=`http://127.0.0.1:${port}`;
+ // The watcher reads its first status before the first test starts.
+ await fs.writeFile(path.join(configDir,'sync-status.json'),JSON.stringify({state:'current',checkedAt:new Date().toISOString()}));
  server=spawn('./bin/projengine',[
   '-workspace',dir,
   '-listen',`127.0.0.1:${port}`,
