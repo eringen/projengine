@@ -1301,6 +1301,17 @@ func TestMoveOnlyGrantClaimReleaseAndDenials(t *testing.T) {
 		t.Fatal("bundled content edit modified file")
 	}
 
+	// Optional fields also require edit rights when submitted with a claim.
+	if c, _ := mover.postJSON("/api/tasks/edit/", url.Values{
+		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev},
+		"target_state": {"active"}, "blocked_by": {"alpha-bob"},
+	}); c != http.StatusForbidden {
+		t.Fatalf("move-only prerequisite edit returned %d", c)
+	}
+	if after, _ := os.ReadFile(alphaOnePath); string(after) != string(beforeAlphaOne) {
+		t.Fatal("unauthorized edit wrote a file")
+	}
+
 	// 4. Forged owner claim for another user MUST be denied (403).
 	if c, b := mover.postJSON("/api/tasks/move/", url.Values{
 		"id": {"alpha-one"}, "expected_state": {st}, "expected_revision": {rev},
