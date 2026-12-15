@@ -134,27 +134,31 @@ for(let x=231;x<300;x++){
   rect(x,y,1,2,15); if(rand(3))dot(x,y-1,19);
 }
 for(let x of [233,238,277,284,295,307,315])pine(x,56+rand(9),10+rand(18),15);
-for(let x=0;x<W;x++)for(let y=0;y<H;y++){
-  // Break the left edge into ordered pixels where the illustration meets type.
-  if (x<24 || dither(x,y,(95-x)/71)) pixels[y*W+x]=255;
+function writeSheet(name, data) {
+  const rows=[];
+  for(const palette of palettes){
+    const colors=palette.split(' ').map(hex=>Buffer.from(hex+'ff','hex'));
+    for(let y=0;y<H;y++){
+      const row=Buffer.alloc(1+4*W);
+      for(let x=0;x<W;x++)colors[data[y*W+x]]?.copy(row,1+x*4);
+      rows.push(row);
+    }
+  }
+  writeFileSync(join(__dirname,'../../internal/web/assets',name),Buffer.concat([
+    Buffer.from('89504e470d0a1a0a','hex'),
+    chunk('IHDR',Buffer.concat([uint(W),uint(H*palettes.length),Buffer.from([8,6,0,0,0])])),
+    chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))
+  ]));
 }
-
 function uint(n) {const buf=Buffer.alloc(4);buf.writeUInt32BE(n);return buf;}
 function chunk(type,bytes) {
   const data=Buffer.concat([Buffer.from(type),bytes]);
   return Buffer.concat([uint(bytes.length),data,uint(crc32(data))]);
 }
-const rows=[];
-for(const palette of palettes){
-  const colors=palette.split(' ').map(hex=>Buffer.from(hex+'ff','hex'));
-  for(let y=0;y<H;y++){
-    const row=Buffer.alloc(1+4*W);
-    for(let x=0;x<W;x++)colors[pixels[y*W+x]]?.copy(row,1+x*4);
-    rows.push(row);
-  }
+// Full-frame edge-to-edge panorama for Login and Mobile headers.
+writeSheet('coast-full.png', pixels);
+// Ordered Bayer fade on the left edge where the wide desktop banner meets display type.
+for(let x=0;x<W;x++)for(let y=0;y<H;y++){
+  if (x<24 || dither(x,y,(95-x)/71)) pixels[y*W+x]=255;
 }
-writeFileSync(join(__dirname,'../../internal/web/assets/coast.png'),Buffer.concat([
- Buffer.from('89504e470d0a1a0a','hex'),
- chunk('IHDR',Buffer.concat([uint(W),uint(H*palettes.length),Buffer.from([8,6,0,0,0])])),
- chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))
-]));
+writeSheet('coast.png', pixels);

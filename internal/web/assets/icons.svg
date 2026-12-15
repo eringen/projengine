@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 16" shape-rendering="crispEdges">
+  <!-- 0: Overview (2x2 pixel window grid) -->
+  <path fill="#fff" d="M1 1h6v6H1V1zm2 2v2h2V3H3zm6-2h6v6H9V1zm2 2v2h2V3h-2zM1 9h6v6H1V9zm2 2v2h2v-2H3zm6-2h6v6H9V9zm2 2v2h2v-2h-2z"/>
+  <!-- 1: Task board (3 kanban columns) -->
+  <g transform="translate(16)">
+    <path fill="#fff" d="M1 2h4v12H1V2zm1 2v2h2V4H2zm0 3v3h2V7H2zm4-5h4v9H6V2zm1 2v2h2V4H7zm0 3v2h2V7H7zm4-5h4v11h-4V2zm1 2v3h2V4h-2zm0 4v3h2V8h-2z"/>
+  </g>
+  <!-- 2: Projects (pixel folder) -->
+  <g transform="translate(32)">
+    <path fill="#fff" d="M1 2h6v2h8v10H1V2zm2 4v6h10V6H3zm2 2h6v2H5V8z"/>
+  </g>
+  <!-- 3: Activity (pixel clock / pulse) -->
+  <g transform="translate(48)">
+    <path fill="#fff" d="M4 1h8v1h2v2h1v8h-1v2h-2v1H4v-1H2v-2H1V4h1V2h2V1zm1 2v1H3v8h2v1h6v-1h2V4h-2V3H5zm2 1h2v4h3v2H7V4z"/>
+  </g>
+  <!-- 4: Deliverables (faceted gem / archive) -->
+  <g transform="translate(64)">
+    <path fill="#fff" d="M4 2h8v1h2v2h1v2h-1v1h-1v1h-1v1h-1v1h-1v1H9v1H7v-1H6v-1H5v-1H4V9H3V8H2V7H1V5h1V3h2V2zm1 2v2h6V4H5zm1 4v2h4V8H6z"/>
+  </g>
+  <!-- 5: Workflow (stepped bidirectional arrows) -->
+  <g transform="translate(80)">
+    <path fill="#fff" d="M10 2h1v1h1v1h1v1h1v1h-1v1h-1v1h-1v1h-1V7H2V5h8V2zM5 8h1v2h8v2H6v2H5v-1H4v-1H3v-1H2v-1h1V9h1V8h1z"/>
+  </g>
+  <!-- 6: Instructions (scroll / document) -->
+  <g transform="translate(96)">
+    <path fill="#fff" d="M2 1h8v1h1v1h1v1h1v11H2V1zm2 2v10h7V6H8V3H4zm1 4h5v1H5V7zm0 2h5v1H5V9zm0 2h4v1H5v-1z"/>
+  </g>
+  <!-- 7: Teams & users (pixel twin avatars) -->
+  <g transform="translate(112)">
+    <path fill="#fff" d="M4 2h4v4H4V2zm1 1v2h2V3H5zM2 8h8v6H2V8zm2 2v2h4v-2H4zm7-6h3v3h-3V4zm0 5h4v5h-4V9z"/>
+  </g>
+  <!-- 8: Attention (pixel bell) -->
+  <g transform="translate(128)">
+    <path fill="#fff" d="M7 1h2v1h2v2h1v4h1v2h1v2H2v-2h1V8h1V4h1V2h2V1zM6 4v5h4V4H6zm0 9h4v2H6v-2z"/>
+  </g>
+  <!-- 9: API tokens (pixel key) -->
+  <g transform="translate(144)">
+    <path fill="#fff" d="M3 4h5v1h1v2h6v2h-2v2h-2V9H9v2H8v1H3v-1H2V5h1V4zm1 2v4h3V6H4z"/>
+  </g>
+</svg>

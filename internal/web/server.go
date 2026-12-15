@@ -625,18 +625,20 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 	})
 
 	assetFS, _ := fs.Sub(files, "assets")
-	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png", "marks.svg", "pixel.woff"} {
+	for _, name := range []string{"style.css", "theme.js", "talkdom-ws.js", "app.js", "editor.js", "favicon.svg", "coast.png", "coast-full.png", "marks.svg", "icons.svg", "pixel.woff"} {
 		body, _ := fs.ReadFile(assetFS, name)
 		kind := map[string]string{
-			"style.css":     "text/css; charset=utf-8",
-			"theme.js":      "text/javascript; charset=utf-8",
-			"talkdom-ws.js": "text/javascript; charset=utf-8",
-			"app.js":        "text/javascript; charset=utf-8",
-			"editor.js":     "text/javascript; charset=utf-8",
-			"favicon.svg":   "image/svg+xml",
-			"marks.svg":     "image/svg+xml",
-			"pixel.woff":    "font/woff",
-			"coast.png":     "image/png",
+			"style.css":      "text/css; charset=utf-8",
+			"theme.js":       "text/javascript; charset=utf-8",
+			"talkdom-ws.js":  "text/javascript; charset=utf-8",
+			"app.js":         "text/javascript; charset=utf-8",
+			"editor.js":      "text/javascript; charset=utf-8",
+			"favicon.svg":    "image/svg+xml",
+			"marks.svg":      "image/svg+xml",
+			"icons.svg":      "image/svg+xml",
+			"pixel.woff":     "font/woff",
+			"coast.png":      "image/png",
+			"coast-full.png": "image/png",
 		}[name]
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			e.Add(method, "/public/"+name, func(c echo.Context) error { return c.Blob(200, kind, body) })
@@ -675,8 +677,8 @@ func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) ec
 		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
 		"/public/app.js": true, "/public/style.css": true,
-		"/public/marks.svg": true, "/public/pixel.woff": true,
-		"/public/coast.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
+		"/public/marks.svg": true, "/public/icons.svg": true, "/public/pixel.woff": true,
+		"/public/coast.png": true, "/public/coast-full.png": true, "/public/favicon.svg": true, "/public/editor.js": true,
 		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
 		"/admin/save/": true, "/admin/preview/": true,
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
