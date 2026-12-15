@@ -165,7 +165,7 @@ Verified.
 `
 }
 
-func startTeamFixture(t *testing.T) (base, dir string, store *auth.Store, watcher *workspace.Watcher, stop func()) {
+func startTeamFixture(t *testing.T, tokens ...bool) (base, dir string, store *auth.Store, watcher *workspace.Watcher, stop func()) {
 	t.Helper()
 	dir = t.TempDir()
 	for _, st := range workspace.States {
@@ -240,6 +240,7 @@ func startTeamFixture(t *testing.T) (base, dir string, store *auth.Store, watche
 	addr := l.Addr().String()
 	l.Close()
 	app, err := New(Config{
+		APITokens: len(tokens) > 0 && tokens[0],
 		Addr:      addr,
 		Hosts:     []string{"127.0.0.1"},
 		Documents: docs,

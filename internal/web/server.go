@@ -26,10 +26,11 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed templates.html admin.html login.html workflow.html list.html activity.html deliverables.html assets/*
+//go:embed templates.html admin.html login.html workflow.html list.html activity.html deliverables.html keys.html assets/*
 var files embed.FS
 
 type Config struct {
+	APITokens                    bool
 	WorkspaceName                string
 	Addr                         string
 	Hosts                        []string
@@ -53,6 +54,8 @@ type Column struct {
 	Tasks []workspace.Task
 }
 type Page struct {
+	APITokens                         bool
+	Keys                              []auth.Token
 	Artifacts, Outputs                []Artifact
 	Activity                          Activity
 	DeviceScope                       string
@@ -233,7 +236,7 @@ func visiblePage(filtered workspace.Snapshot, q url.Values, perms auth.Permissio
 		}
 	}
 	switch p.View {
-	case "board", "list", "deliverables", "projects", "activity", "workflow":
+	case "keys", "board", "list", "deliverables", "projects", "activity", "workflow":
 	default:
 		p.View = "overview"
 	}
@@ -446,7 +449,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 			}
 			return out
 		},
-	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html", "deliverables.html")
+	}).ParseFS(files, "templates.html", "admin.html", "login.html", "workflow.html", "list.html", "activity.html", "deliverables.html", "keys.html")
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +500,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 		AnalyticsEnabled: false,
 	}, adminViews(templates), pubengine.WithIPExtractor(echo.ExtractIPDirect()), pubengine.WithCustomRoutes(func(a *pubengine.App) {
 		mountAuth(a.Echo, templates, store, hub, limiter, cookieSecure)
-		mount(a.Echo, watcher, cfg.Documents, templates, store, hub, publicOrigin)
+		mount(a.Echo, watcher, cfg.Documents, templates, store, hub, publicOrigin, cfg.APITokens)
 		mountAdmin(a.Echo, templates, watcher, cfg.Documents, store, hub)
 		mountTeamAdmin(a.Echo, store, hub, watcher)
 		mountTasks(a.Echo, watcher, cfg.Documents, store, hub)
@@ -506,11 +509,18 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 		}
 	}))
 	// Register before PubEngine middleware, protecting redirects and all built-in routes too.
-	app.Echo.Pre(safety(cfg.Hosts, publicOrigin))
+	var agent echo.HandlerFunc
+	if cfg.APITokens {
+		agent = agentAPI(watcher, cfg.Documents, store)
+	}
+	app.Echo.Pre(safety(cfg.Hosts, publicOrigin, agent))
 	return app, nil
 }
 
-func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *template.Template, store *auth.Store, hub *WSHub, publicOrigin *url.URL) {
+func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *template.Template, store *auth.Store, hub *WSHub, publicOrigin *url.URL, tokens bool) {
+	if tokens {
+		mountKeys(e, store)
+	}
 	render := func(name string, api bool) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			perms, _, _, ok := authenticateRequest(c, store)
@@ -528,6 +538,17 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			visible := filterSnapshot(snapshot, perms)
 			waits := taskWaits(c.Request().Context(), store, visible.Tasks, perms.User.Username)
 			p := visiblePage(visible, c.QueryParams(), perms, pub, waits)
+			p.APITokens = tokens
+			if p.View == "keys" {
+				if !tokens {
+					return c.NoContent(404)
+				}
+				keys, err := store.Tokens(c.Request().Context(), p.User.ID)
+				if err != nil {
+					return err
+				}
+				p.Keys = keys
+			}
 			root := ""
 			if docs != nil {
 				root = docs.Workspace
@@ -641,7 +662,7 @@ func validatePublicOrigin(value string, hosts []string) (*url.URL, error) {
 	return nil, fmt.Errorf("public origin hostname must also be included in allowed hosts")
 }
 
-func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
+func safety(hosts []string, publicOrigin *url.URL, agent ...echo.HandlerFunc) echo.MiddlewareFunc {
 	allowed := map[string]bool{}
 	for _, h := range hosts {
 		allowed[strings.ToLower(h)] = true
@@ -666,6 +687,10 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/admin/users/create/": true, "/admin/users/update/": true, "/admin/users/password/": true, "/admin/users/delete/": true,
 		"/admin/teams/create/": true, "/admin/teams/delete/": true, "/admin/teams/member/": true, "/admin/teams/grant/": true,
 		"/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true, "/api/opened/": true, "/api/activity.csv/": true,
+	}
+	if len(agent) > 0 && agent[0] != nil {
+		paths["/api/keys/"], postOnly["/api/keys/"] = true, true
+		paths["/api/agent/"] = true
 	}
 	getAndPost := map[string]bool{
 		"/login/": true, "/api/tasks/": true,
@@ -701,6 +726,12 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 			}
 			if !paths[path] {
 				return c.String(404, "Not found")
+			}
+			if path == "/api/agent/" {
+				if publicOrigin != nil && c.Request().Host != publicOrigin.Host {
+					return c.NoContent(403)
+				}
+				return agent[0](c)
 			}
 			method := c.Request().Method
 			isWrite := postOnly[path] || (getAndPost[path] && method == http.MethodPost)

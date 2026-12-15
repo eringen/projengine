@@ -123,7 +123,7 @@
     });
     const bc = document.querySelector('#breadcrumb');
     if (bc) {
-      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', deliverables: 'Deliverables', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
+      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', keys: 'API tokens', deliverables: 'Deliverables', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
     }
     if (!authExpired) {
       const online = content.dataset.available === 'true';
@@ -1126,6 +1126,33 @@
     };
   }
 
+  document.addEventListener('submit', async event=>{
+    const form=event.target;
+    if (!form.matches('[data-key-form]')) return;
+    event.preventDefault();
+    const button=form.querySelector('button');
+    button.disabled=true;
+    try {
+      const {response,payload}=await postForm('/api/keys/',new URLSearchParams(new FormData(form)));
+      if (!response.ok) {showFeedback(payload?.error || 'Token request failed.',true);return;}
+      if (payload.token) {
+        const dialog=el('dialog',{className:'commands','aria-label':'New API token'});
+        dialog.append(el('section',{},[
+          el('h2',{text:'Copy your token now'}),
+          el('p',{text:'It will only be displayed once. Keep it private.'}),
+          el('input',{type:'text',readonly:'readonly',value:payload.token,'aria-label':'Token',autocomplete:'off'}),
+          el('button',{type:'button',className:'secondary-button',text:'Close',onClick:()=>dialog.close()})
+        ]));
+        dialog.addEventListener('close',()=>dialog.remove());
+        document.body.append(dialog);
+        dialog.showModal();
+        dialog.querySelector('input').select();
+      } else showFeedback('Token revoked.',false);
+      await refresh(workspace,{force:true});
+    } catch {showFeedback('Check token status before retrying.',true);}
+    finally {button.disabled=false;}
+  });
+
   function rank(value, query) {
     const text = value.toLowerCase();
     if (text === query) return 0;
@@ -1177,6 +1204,7 @@
       select.dispatchEvent(new Event('change',{bubbles:true}));
     });
     if (document.querySelector('[data-publish-tasks]')) add('Action','Publish changes',()=>document.querySelector('[data-publish-tasks]')?.click());
+    if (document.querySelector('a[href="/?view=keys"]')) add('View','API tokens',()=>go('/?view=keys'));
     add('Help','Keyboard shortcuts',()=>commands(true));
     const tasks = visibleTasks();
     for (const name of new Set(tasks.map(t => t[2]))) add('Project',name,()=>go('/?view=board&project='+encodeURIComponent(name)));

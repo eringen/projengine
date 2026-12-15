@@ -1,0 +1,18 @@
+{{define "keys"}}
+<section class="panel">
+<h2>Personal API tokens</h2>
+<p class="muted">Each token reads one project for 30 days. Optional writes require your current edit grant. Revocation is immediate.</p>
+<form class="tools" data-key-form method="post" action="/api/keys/">
+  <input type="hidden" name="action" value="create">
+  <label>Project<select name="project" required>{{range .Projects}}<option>{{.Name}}</option>{{end}}</select></label>
+  <label>Inbox creation<input type="checkbox" name="create"></label>
+  <label>Handoff updates<input type="checkbox" name="handoff"></label>
+  <button class="primary-button">Create token</button>
+</form>
+{{range .Keys}}<form class="tools" data-key-form method="post" action="/api/keys/">
+  <input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{.ID}}">
+  <span>{{.Actor}} · {{.Project}} · read{{if .Create}}, create{{end}}{{if .Handoff}}, handoff{{end}} · expires {{.Expiry}} UTC</span>
+  <button class="secondary-button">Revoke</button>
+</form>{{end}}
+</section>
+{{end}}

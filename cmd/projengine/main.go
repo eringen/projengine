@@ -21,6 +21,7 @@ func main() {
 	source := flag.String("workspace", "./examples/workspace", "Markdown workspace to follow")
 	publishedRepo := flag.String("published-repo", "", "Local bare Git repository for published task views; editor still uses workspace")
 	autoPublishKey := flag.String("auto-publish-key", "", "Automatically publish task saves with this private SSH signing key and its .pub file")
+	apiTokens := flag.Bool("api-tokens", false, "Enable scoped personal API tokens")
 	disablePublish := flag.Bool("disable-publish", false, "Keep local task editing but require external Git publication")
 	publishedBranch := flag.String("published-branch", "main", "Branch to follow in the published repository")
 	workspaceName := flag.String("workspace-name", "Workspace", "Display name for the workspace")
@@ -119,6 +120,7 @@ func main() {
 		}
 	}
 	cfg := web.Config{
+		APITokens:     *apiTokens,
 		Addr:          *addr,
 		Hosts:         allowed,
 		WorkspaceName: *workspaceName,
