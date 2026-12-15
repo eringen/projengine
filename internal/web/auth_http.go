@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eringen/projengine/internal/auth"
+	"github.com/eringen/projengine/internal/workspace"
 	"github.com/eringen/pubengine"
 	"github.com/labstack/echo/v4"
 )
@@ -204,7 +205,25 @@ func mountAuth(e *echo.Echo, t *template.Template, store *auth.Store, hub *WSHub
 	e.POST("/admin/logout/", logoutPost)
 }
 
-func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub) {
+func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub, watcher *workspace.Watcher) {
+	// Account changes can reroute waits without changing any task blobs.
+	notifyWaits := func(username string) {
+		var projects []string
+		for _, t := range watcher.Snapshot().Tasks {
+			if username != "" && t.UnblockOwner == username && t.State != "done" {
+				projects = append(projects, t.System)
+			}
+		}
+		if len(projects) > 0 {
+			hub.NotifyPublish(projects, false)
+		}
+	}
+	memberChanged := func(c echo.Context, userID int64) {
+		hub.RevalidateUser(userID)
+		if user, err := store.GetUser(c.Request().Context(), userID); err == nil {
+			notifyWaits(user.Username)
+		}
+	}
 	requireAdmin := func(c echo.Context) (auth.Permissions, bool) {
 		perms, _, _, ok := authenticateRequest(c, store)
 		if !ok {
@@ -272,6 +291,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub) {
 		if err != nil {
 			return reply(c, errStatus(err), "", err.Error(), nil)
 		}
+		notifyWaits(u.Username)
 		return reply(c, http.StatusCreated, "Created user "+u.Username+".", "", map[string]any{"userId": u.ID, "username": u.Username})
 	})
 
@@ -298,6 +318,7 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub) {
 		} else {
 			hub.RevalidateUser(u.ID)
 		}
+		notifyWaits(u.Username)
 		return reply(c, http.StatusOK, "Updated permissions for "+u.Username+".", "", map[string]any{"userId": u.ID})
 	})
 
@@ -324,10 +345,12 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub) {
 		if err != nil {
 			return reply(c, http.StatusBadRequest, "", "Invalid user ID", nil)
 		}
+		old, _ := store.GetUser(c.Request().Context(), id)
 		if err := store.DeleteUser(c.Request().Context(), id); err != nil {
 			return reply(c, errStatus(err), "", err.Error(), nil)
 		}
 		hub.DisconnectUser(id)
+		notifyWaits(old.Username)
 		return reply(c, http.StatusOK, "User deleted.", "", nil)
 	})
 
@@ -371,13 +394,13 @@ func mountTeamAdmin(e *echo.Echo, store *auth.Store, hub *WSHub) {
 			if err := store.RemoveTeamMember(c.Request().Context(), teamID, userID); err != nil {
 				return reply(c, errStatus(err), "", err.Error(), nil)
 			}
-			hub.RevalidateUser(userID)
+			memberChanged(c, userID)
 			return reply(c, http.StatusOK, "Removed team member.", "", nil)
 		}
 		if err := store.AddTeamMember(c.Request().Context(), teamID, userID); err != nil {
 			return reply(c, errStatus(err), "", err.Error(), nil)
 		}
-		hub.RevalidateUser(userID)
+		memberChanged(c, userID)
 		return reply(c, http.StatusOK, "Added team member.", "", nil)
 	})
 

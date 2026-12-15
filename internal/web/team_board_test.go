@@ -1372,3 +1372,90 @@ func TestMoveOnlyGrantClaimReleaseAndDenials(t *testing.T) {
 		t.Fatalf("tasks.py check failed after move-only workflow: %v\n%s", err, out)
 	}
 }
+
+func TestAttentionAndPrerequisiteConflicts(t *testing.T) {
+	base, dir, store, w, stop := startTeamFixture(t)
+	defer stop()
+	admin := newTestSession(t, base)
+	if admin.login("admin", "admin-password-long-enough-123") != http.StatusSeeOther {
+		t.Fatal("login")
+	}
+	docs := workspace.Documents{Workspace: dir}
+	rec, err := docs.ReadTask("beta-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"id": {"beta-one"}, "expected_state": {"ready"}, "expected_revision": {rec.Revision}}
+	var missing string
+	for _, target := range []string{"unknown", "secret-one"} {
+		form.Set("blocked_by", target)
+		status, body := admin.postJSON("/api/tasks/edit/", form)
+		if status != 422 || (missing != "" && missing != body) {
+			t.Fatalf("opaque error: %d %s", status, body)
+		}
+		missing = body
+	}
+	file := filepath.Join(dir, "tasks", "inbox", "beta-two.md")
+	if err := os.WriteFile(file, []byte(sampleTask("beta-two", "Prerequisite", "beta", "")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	form.Set("blocked_by", "beta-two")
+	form.Set("unblock_owner", "admin")
+	form.Set("unblock_action", "Review")
+	if status, body := admin.postJSON("/api/tasks/edit/", form); status != 200 {
+		t.Fatal(body)
+	}
+	waits := taskWaits(t.Context(), store, w.Snapshot().Tasks, "admin")
+	if len(waits) != 1 || !waits["beta-one"].Mine || len(waits["beta-one"].Pending) != 1 {
+		t.Fatal(waits)
+	}
+	rec, err = docs.ReadTask("beta-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form.Set("expected_revision", rec.Revision)
+	form.Set("unblock_owner", "")
+	form.Set("unblock_action", "")
+	form.Set("target_state", "active")
+	if code, body := admin.postJSON("/api/tasks/edit/", form); code != 409 || !strings.Contains(body, "beta-two") {
+		t.Fatalf("%d: %s", code, body)
+	}
+	after, err := docs.ReadTask("beta-one")
+	if err != nil || rec.Revision != after.Revision || after.State != "ready" {
+		t.Fatal("stale edit wrote a draft")
+	}
+}
+
+func TestWaitOwnerLosesAccess(t *testing.T) {
+	ctx := t.Context()
+	store, err := auth.Open(filepath.Join(t.TempDir(), "accounts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	u, err := store.CreateUser(ctx, "alex", "Alex", "fixture-password-1234", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := store.CreateTeam(ctx, "docs", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddTeamMember(ctx, team.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetTeamProjectGrant(ctx, team.ID, "docs", true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	tasks := []workspace.Task{{ID: "test", System: "docs", State: "ready", TaskMetadata: workspace.TaskMetadata{UnblockOwner: "alex", UnblockAction: "Review"}}}
+	if !taskWaits(ctx, store, tasks, "alex")["test"].Mine {
+		t.Fatal("personal wait missing")
+	}
+	if err := store.RemoveTeamMember(ctx, team.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait := taskWaits(ctx, store, tasks, "alex")["test"]
+	if wait.Mine || !strings.Contains(wait.Manual, "unavailable") {
+		t.Fatal(wait)
+	}
+}

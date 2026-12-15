@@ -69,6 +69,9 @@ type Page struct {
 	Columns                           []Column
 	Active, Ready, Done               int
 	Claimable                         bool
+	Attention                         string
+	Waits                             map[string]Wait
+	ForYou                            int
 	CanStart                          int
 	ClaimReasons                      map[string]string
 	EmptyReason                       string
@@ -91,6 +94,9 @@ func (p Page) Link(values ...string) string {
 	if p.Owner != "" {
 		q.Set("owner", p.Owner)
 	}
+	if p.Attention != "" {
+		q.Set("attention", p.Attention)
+	}
 	if p.Claimable {
 		q.Set("claimable", "1")
 	}
@@ -106,6 +112,10 @@ func (p Page) Link(values ...string) string {
 	}
 	if q.Get("state") != "" || q.Get("view") != "board" {
 		q.Del("claimable")
+		q.Del("attention")
+	}
+	if q.Get("claimable") != "" {
+		q.Del("attention")
 	}
 	if len(q) == 0 {
 		return "/"
@@ -123,6 +133,10 @@ func (p Page) claimReason(t workspace.Task, activeID string) string {
 		return "Move permission required"
 	case p.Publish.CheckoutBehind:
 		return checkoutConflict
+	case p.Waits[t.ID].Manual != "":
+		return "Clear the manual wait first"
+	case p.Waits[t.ID].Message != "":
+		return p.Waits[t.ID].Message
 	case activeID != "":
 		return "Project busy · " + activeID
 	}
@@ -173,13 +187,14 @@ func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snap
 	return out
 }
 
-func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus) Page {
+func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus, waits map[string]Wait) Page {
 	filtered := filterSnapshot(s, perms)
 	p := Page{
 		User:          perms.User,
 		Publish:       pub,
 		TasksWritable: pub.TasksWritable,
 		ClaimReasons:  make(map[string]string),
+		Waits:         waits,
 		Perms:         perms,
 		Snapshot:      filtered,
 		View:          q.Get("view"),
@@ -191,6 +206,14 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub worksp
 	}
 	if q.Get("claimable") == "1" && p.State == "" && (p.View == "board" || p.View == "" || p.View == "overview") {
 		p.View, p.Claimable = "board", true
+	}
+	if queue := q.Get("attention"); (queue == "all" || queue == "mine") && !p.Claimable && p.State == "" && (p.View == "" || p.View == "board" || p.View == "overview") {
+		p.View, p.Attention = "board", queue
+	}
+	for _, w := range waits {
+		if w.Mine {
+			p.ForYou++
+		}
 	}
 	switch p.View {
 	case "board", "projects", "activity", "workflow":
@@ -256,6 +279,11 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub worksp
 		}
 		if p.Query != "" && !strings.Contains(strings.ToLower(haystack), strings.ToLower(p.Query)) {
 			continue
+		}
+		if p.Attention != "" {
+			if w, ok := waits[t.ID]; !ok || (p.Attention == "mine" && !w.Mine) {
+				continue
+			}
 		}
 		if p.Claimable {
 			if t.State != "ready" {
@@ -448,7 +476,7 @@ func New(cfg Config, watcher *workspace.Watcher) (*pubengine.App, error) {
 		mountAuth(a.Echo, templates, store, hub, limiter, cookieSecure)
 		mount(a.Echo, watcher, cfg.Documents, templates, store, hub, publicOrigin)
 		mountAdmin(a.Echo, templates, watcher, cfg.Documents, store, hub)
-		mountTeamAdmin(a.Echo, store, hub)
+		mountTeamAdmin(a.Echo, store, hub, watcher)
 		mountTasks(a.Echo, watcher, cfg.Documents, store, hub)
 		if a.Echo.Server != nil {
 			a.Echo.Server.RegisterOnShutdown(hub.CloseAll)
@@ -473,7 +501,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 				return c.String(414, "Query too long")
 			}
 			pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
-			p := data(w.Snapshot(), c.QueryParams(), perms, pub)
+			snapshot := w.Snapshot()
+			waits := taskWaits(c.Request().Context(), store, filterSnapshot(snapshot, perms).Tasks, perms.User.Username)
+			p := data(snapshot, c.QueryParams(), perms, pub, waits)
 			p.CSRF = pubengine.CsrfToken(c)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {

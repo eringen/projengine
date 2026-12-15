@@ -298,7 +298,7 @@ func TestFilters(t *testing.T) {
 		Commits: []workspace.Commit{{Hash: "abc1234", Subject: "Secret commit"}},
 	}
 	adminPerms := auth.Permissions{User: auth.User{Username: "admin", IsAdmin: true}, AllProjects: true}
-	p := data(snapshot, url.Values{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}}, adminPerms, workspace.PublishStatus{})
+	p := data(snapshot, url.Values{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}}, adminPerms, workspace.PublishStatus{}, nil)
 	if p.Shown != 1 || p.Tasks[0].ID != "a" || p.Active != 1 || p.Done != 1 || len(p.Snapshot.Commits) != 1 {
 		t.Fatal("filter or global counts wrong")
 	}
@@ -307,7 +307,7 @@ func TestFilters(t *testing.T) {
 		User:     auth.User{Username: "alice"},
 		Projects: map[string]auth.ProjectGrant{"demo": {Project: "demo", CanView: true}},
 	}
-	rp := data(snapshot, url.Values{"task": {"b"}}, restricted, workspace.PublishStatus{})
+	rp := data(snapshot, url.Values{"task": {"b"}}, restricted, workspace.PublishStatus{}, nil)
 	if rp.Shown != 1 || rp.Done != 0 || rp.Detail != nil || len(rp.Projects) != 1 || len(rp.Snapshot.Commits) != 0 {
 		t.Fatalf("restricted visibility leaked hidden project or commits: shown=%d done=%d detail=%v projects=%d commits=%d", rp.Shown, rp.Done, rp.Detail, len(rp.Projects), len(rp.Snapshot.Commits))
 	}
@@ -328,7 +328,7 @@ func TestReadyQueue(t *testing.T) {
 	}}
 	q := url.Values{"claimable": {"1"}, "q": {"next"}}
 	pub := workspace.PublishStatus{TasksWritable: true}
-	p := data(s, q, perms, pub)
+	p := data(s, q, perms, pub, nil)
 	if p.Ready != 3 || p.CanStart != 1 || p.Shown != 1 || p.Tasks[0].ID != "next-free" || p.ClaimReasons["next"] != "Project busy · other" {
 		t.Fatalf("ready=%d available=%d shown=%d reasons=%v", p.Ready, p.CanStart, p.Shown, p.ClaimReasons)
 	}
@@ -337,15 +337,15 @@ func TestReadyQueue(t *testing.T) {
 	}
 	q.Del("q")
 	q.Set("project", "look")
-	if got := data(s, q, perms, pub); got.Shown != 0 || !strings.Contains(got.EmptyReason, "move permission") {
+	if got := data(s, q, perms, pub, nil); got.Shown != 0 || !strings.Contains(got.EmptyReason, "move permission") {
 		t.Fatal(got.EmptyReason)
 	}
 	q.Del("project")
-	if got := data(s, q, perms, workspace.PublishStatus{}); got.Shown != 0 || !strings.Contains(got.EmptyReason, "read-only") {
+	if got := data(s, q, perms, workspace.PublishStatus{}, nil); got.Shown != 0 || !strings.Contains(got.EmptyReason, "read-only") {
 		t.Fatal(got.EmptyReason)
 	}
 	q.Set("state", "ready")
-	if got := data(s, q, perms, pub); got.Claimable || got.Shown != 3 {
+	if got := data(s, q, perms, pub, nil); got.Claimable || got.Shown != 3 {
 		t.Fatal("all ready must include unavailable tasks")
 	}
 }
