@@ -298,7 +298,7 @@ func TestFilters(t *testing.T) {
 		Commits: []workspace.Commit{{Hash: "abc1234", Subject: "Secret commit"}},
 	}
 	adminPerms := auth.Permissions{User: auth.User{Username: "admin", IsAdmin: true}, AllProjects: true}
-	p := data(snapshot, url.Values{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}}, adminPerms)
+	p := data(snapshot, url.Values{"q": {"browser"}, "owner": {"alex"}, "project": {"demo"}}, adminPerms, workspace.PublishStatus{})
 	if p.Shown != 1 || p.Tasks[0].ID != "a" || p.Active != 1 || p.Done != 1 || len(p.Snapshot.Commits) != 1 {
 		t.Fatal("filter or global counts wrong")
 	}
@@ -307,8 +307,45 @@ func TestFilters(t *testing.T) {
 		User:     auth.User{Username: "alice"},
 		Projects: map[string]auth.ProjectGrant{"demo": {Project: "demo", CanView: true}},
 	}
-	rp := data(snapshot, url.Values{"task": {"b"}}, restricted)
+	rp := data(snapshot, url.Values{"task": {"b"}}, restricted, workspace.PublishStatus{})
 	if rp.Shown != 1 || rp.Done != 0 || rp.Detail != nil || len(rp.Projects) != 1 || len(rp.Snapshot.Commits) != 0 {
 		t.Fatalf("restricted visibility leaked hidden project or commits: shown=%d done=%d detail=%v projects=%d commits=%d", rp.Shown, rp.Done, rp.Detail, len(rp.Projects), len(rp.Snapshot.Commits))
+	}
+}
+
+func TestReadyQueue(t *testing.T) {
+	task := func(id, project, state string) workspace.Task {
+		return workspace.Task{ID: id, Title: id, System: project, State: state, Area: "code",
+			Created: "2026-01-01", Updated: "2026-01-01",
+			Sections: map[string]string{"Outcome": "ok", "Approach": "ok", "Completion checks": "ok"}}
+	}
+	s := workspace.Snapshot{Tasks: []workspace.Task{
+		task("next", "busy", "ready"), task("next-free", "free", "ready"), task("other", "busy", "active"),
+		task("view", "look", "ready"), task("hidden", "secret", "ready"),
+	}}
+	perms := auth.Permissions{Projects: map[string]auth.ProjectGrant{
+		"busy": {CanView: true, CanMoveTasks: true}, "free": {CanView: true, CanMoveTasks: true}, "look": {CanView: true},
+	}}
+	q := url.Values{"claimable": {"1"}, "q": {"next"}}
+	pub := workspace.PublishStatus{TasksWritable: true}
+	p := data(s, q, perms, pub)
+	if p.Ready != 3 || p.CanStart != 1 || p.Shown != 1 || p.Tasks[0].ID != "next-free" || p.ClaimReasons["next"] != "Project busy · other" {
+		t.Fatalf("ready=%d available=%d shown=%d reasons=%v", p.Ready, p.CanStart, p.Shown, p.ClaimReasons)
+	}
+	if p.Link("task", "next-free") != "/?claimable=1&q=next&task=next-free&view=board" || p.Link("state", "ready") != "/?q=next&state=ready&view=board" {
+		t.Fatal("queue navigation lost context")
+	}
+	q.Del("q")
+	q.Set("project", "look")
+	if got := data(s, q, perms, pub); got.Shown != 0 || !strings.Contains(got.EmptyReason, "move permission") {
+		t.Fatal(got.EmptyReason)
+	}
+	q.Del("project")
+	if got := data(s, q, perms, workspace.PublishStatus{}); got.Shown != 0 || !strings.Contains(got.EmptyReason, "read-only") {
+		t.Fatal(got.EmptyReason)
+	}
+	q.Set("state", "ready")
+	if got := data(s, q, perms, pub); got.Claimable || got.Shown != 3 {
+		t.Fatal("all ready must include unavailable tasks")
 	}
 }

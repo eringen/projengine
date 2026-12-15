@@ -68,6 +68,10 @@ type Page struct {
 	Owners                            []Owner
 	Columns                           []Column
 	Active, Ready, Done               int
+	Claimable                         bool
+	CanStart                          int
+	ClaimReasons                      map[string]string
+	EmptyReason                       string
 	Detail                            *workspace.Task
 	Sections                          []string
 	Shown                             int
@@ -87,6 +91,9 @@ func (p Page) Link(values ...string) string {
 	if p.Owner != "" {
 		q.Set("owner", p.Owner)
 	}
+	if p.Claimable {
+		q.Set("claimable", "1")
+	}
 	if p.State != "" {
 		q.Set("state", p.State)
 	}
@@ -97,10 +104,32 @@ func (p Page) Link(values ...string) string {
 			q.Set(values[i], values[i+1])
 		}
 	}
+	if q.Get("state") != "" || q.Get("view") != "board" {
+		q.Del("claimable")
+	}
 	if len(q) == 0 {
 		return "/"
 	}
 	return "/?" + q.Encode()
+}
+
+const checkoutConflict = "The checkout differs from the published board. Sync before claiming."
+
+func (p Page) claimReason(t workspace.Task, activeID string) string {
+	switch {
+	case !p.TasksWritable:
+		return "Tasks are read-only"
+	case !p.Perms.CanMoveTasks(t.System):
+		return "Move permission required"
+	case p.Publish.CheckoutBehind:
+		return checkoutConflict
+	case activeID != "":
+		return "Project busy · " + activeID
+	}
+	if err := workspace.ValidateTaskWorkflow(t, nil); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func (p Page) CanMoveTask(t workspace.Task) bool {
@@ -144,18 +173,24 @@ func filterSnapshot(s workspace.Snapshot, perms auth.Permissions) workspace.Snap
 	return out
 }
 
-func data(s workspace.Snapshot, q url.Values, perms auth.Permissions) Page {
+func data(s workspace.Snapshot, q url.Values, perms auth.Permissions, pub workspace.PublishStatus) Page {
 	filtered := filterSnapshot(s, perms)
 	p := Page{
-		User:     perms.User,
-		Perms:    perms,
-		Snapshot: filtered,
-		View:     q.Get("view"),
-		Query:    q.Get("q"),
-		System:   q.Get("project"),
-		Owner:    q.Get("owner"),
-		State:    q.Get("state"),
-		Sections: workspace.SectionNames,
+		User:          perms.User,
+		Publish:       pub,
+		TasksWritable: pub.TasksWritable,
+		ClaimReasons:  make(map[string]string),
+		Perms:         perms,
+		Snapshot:      filtered,
+		View:          q.Get("view"),
+		Query:         q.Get("q"),
+		System:        q.Get("project"),
+		Owner:         q.Get("owner"),
+		State:         q.Get("state"),
+		Sections:      workspace.SectionNames,
+	}
+	if q.Get("claimable") == "1" && p.State == "" && (p.View == "board" || p.View == "" || p.View == "overview") {
+		p.View, p.Claimable = "board", true
 	}
 	switch p.View {
 	case "board", "projects", "activity", "workflow":
@@ -171,6 +206,14 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions) Page {
 	groups := map[string]*Project{}
 	owners := map[string]int{}
 	knownProjects := []string{}
+	// Occupancy comes from the entire visible snapshot, even if search hides the owner.
+	active := make(map[string]string)
+	for _, t := range filtered.Tasks {
+		if t.State == "active" {
+			active[t.System] = t.ID
+		}
+	}
+	matchingReady, movableReady := 0, 0
 	for _, t := range filtered.Tasks {
 		if groups[t.System] == nil {
 			groups[t.System] = &Project{Name: t.System}
@@ -184,6 +227,12 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions) Page {
 			g.Active++
 		case "ready":
 			p.Ready++
+			reason := p.claimReason(t, active[t.System])
+			if reason == "" {
+				p.CanStart++
+			} else {
+				p.ClaimReasons[t.ID] = reason
+			}
 		case "done":
 			p.Done++
 			g.Done++
@@ -208,7 +257,33 @@ func data(s workspace.Snapshot, q url.Values, perms auth.Permissions) Page {
 		if p.Query != "" && !strings.Contains(strings.ToLower(haystack), strings.ToLower(p.Query)) {
 			continue
 		}
+		if p.Claimable {
+			if t.State != "ready" {
+				continue
+			}
+			matchingReady++
+			if p.Perms.CanMoveTasks(t.System) {
+				movableReady++
+			}
+			if p.ClaimReasons[t.ID] != "" {
+				continue
+			}
+		}
 		p.Tasks = append(p.Tasks, t)
+	}
+	if p.Claimable && len(p.Tasks) == 0 {
+		switch {
+		case !p.TasksWritable:
+			p.EmptyReason = "Tasks are read-only in this workspace."
+		case !p.Perms.CanMoveAnyTask() || (matchingReady > 0 && movableReady == 0):
+			p.EmptyReason = "You need move permission to claim tasks in these projects."
+		case matchingReady == 0:
+			p.EmptyReason = "No Ready tasks match these filters."
+		case p.Publish.CheckoutBehind:
+			p.EmptyReason = checkoutConflict
+		default:
+			p.EmptyReason = "No tasks can be claimed yet. See all Ready tasks for the reasons."
+		}
 	}
 	for _, g := range groups {
 		g.Percent = g.Done * 100 / g.Total
@@ -397,10 +472,9 @@ func mount(e *echo.Echo, w *workspace.Watcher, docs *workspace.Documents, t *tem
 			if len(c.Request().URL.RawQuery) > 4096 {
 				return c.String(414, "Query too long")
 			}
-			p := data(w.Snapshot(), c.QueryParams(), perms)
+			pub := filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
+			p := data(w.Snapshot(), c.QueryParams(), perms, pub)
 			p.CSRF = pubengine.CsrfToken(c)
-			p.TasksWritable = docs != nil && docs.TasksWritable()
-			p.Publish = filterPublishStatus(docs.PublishStatus(c.Request().Context(), w.Published), perms)
 			var b bytes.Buffer
 			if err := t.ExecuteTemplate(&b, name, p); err != nil {
 				return err
@@ -472,7 +546,7 @@ func safety(hosts []string, publicOrigin *url.URL) echo.MiddlewareFunc {
 		"/": true, "/login/": true, "/logout/": true,
 		"/api/view/": true, "/api/snapshot/": true, "/api/ws/": true,
 		"/api/tasks/": true, "/api/tasks/edit/": true, "/api/tasks/move/": true, "/api/publish/": true,
-		"/healthz/": true,
+		"/healthz/":          true,
 		"/public/talkdom.js": true, "/public/talkdom-ws.js": true, "/public/theme.js": true,
 		"/public/app.js": true, "/public/style.css": true, "/public/favicon.svg": true, "/public/editor.js": true,
 		"/admin/": true, "/admin/raw/": true, "/admin/login/": true, "/admin/logout/": true,
