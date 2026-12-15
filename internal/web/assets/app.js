@@ -121,9 +121,10 @@
       link.classList.toggle('selected', active);
       if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
     });
-    const bc = document.querySelector('#breadcrumb');
-    if (bc) {
-      bc.textContent = ({ overview: 'Overview', board: 'Task board', list: 'Task list', projects: 'Projects', activity: 'Activity', keys: 'API tokens', deliverables: 'Deliverables', workflow: 'Workflow' })[content.dataset.view] || 'Overview';
+    const heading = content.querySelector('h1[data-heading]');
+    if (heading) {
+      document.querySelector('#breadcrumb').textContent = heading.dataset.heading;
+      document.title = heading.dataset.windowTitle;
     }
     if (!authExpired) {
       const online = content.dataset.available === 'true';

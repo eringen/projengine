@@ -1383,7 +1383,53 @@ test('tracked templates, deliverables and activity on a phone',async({page})=>{
  await page.keyboard.press('Escape');
  for (const view of ['activity','activity&tab=timeline','deliverables']){
   await page.goto(base+'/?view='+view);
-  await expect(page.locator('h1')).toHaveText(view==='deliverables'?'Deliverables':'Activity');
+  await expect(page.locator('h1')).toHaveText(view==='deliverables'?'Deliverables':view.includes('timeline')?'Activity Time claimed · 7 days':'Activity');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
  }
+});
+
+test('filtered titles follow live navigation, search, projects and reset',async({page})=>{
+ const project='checkout-and-notification-service';
+ const file=path.join(dir,'tasks','ready','title-test.md');
+ const write=title=>fs.writeFile(file,task('title-test',title,'sam',project));
+ await write('Verify heading');
+ try {
+  await loginAs(page,adminUser,password,base+'/?project=demo&view=board');
+  const heading=page.locator('.coast h1');
+  const validate=async title=>{
+   await expect(heading).toHaveAttribute('data-heading',title);
+   await expect(page.locator('#breadcrumb')).toHaveText(title);
+   await expect.poll(()=>page.title()).toBe(title+' · Workspace · ProjEngine');
+  };
+  await validate('demo · Task board');
+  await expect(heading.locator('.project-name')).toHaveText('demo');
+  await page.locator('#project-filter').selectOption(project);
+  await page.locator('#owner-filter').selectOption('sam');
+  await page.locator('#state-filter').selectOption('ready');
+  await page.locator('[name=q]').fill('Verify');
+  const title=project+' · Task board · Ready · Owner sam · Search “Verify”';
+  await validate(title);
+  await expect(heading.locator('.filter-summary')).toHaveText('Ready · Owner sam · Search “Verify”');
+  await write('Verify live heading');
+  await expect(page.locator('.task-card h3')).toHaveText('Verify live heading');
+  await validate(title);
+  await page.reload();
+  await validate(title);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.locator('.queue-tabs a').filter({hasText:'List'}).click();
+  await validate(title.replace('Task board','Task list'));
+  await page.goBack();
+  await validate(title);
+  await page.locator('.clear-filter').click();
+  await validate('Task board');
+  await expect(heading).toHaveText('Task board');
+  await page.goto(base+'/?view=activity&project=demo&actor=alex&action=edit&from=2026-01-01');
+  await validate('demo · Activity · Actor alex · Action edit · From 2026-01-01');
+  await page.goto(base+'/?view=deliverables&project=demo&kind=pr&stack=next');
+  await validate('demo · Deliverables · Task next · Type pr');
+  await page.goto(base+'/admin/?q=readme');
+  await expect(page.locator('h1')).toContainText('Search “readme”');
+  await expect(page).toHaveTitle(/Search “readme”/);
+ } finally {await fs.rm(file,{force:true});}
 });

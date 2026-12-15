@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="csrf-token" content="{{.CSRF}}">
   <meta name="color-scheme" content="dark light">
-  <title>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}} · ProjEngine</title>
+  <title>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}}{{with .Filter}} · Search “{{.}}”{{end}} · ProjEngine</title>
   <script src="/public/theme.js"></script>
   <link rel="icon" href="/public/favicon.svg"><link rel="stylesheet" href="/public/style.css">
   <script defer src="/public/talkdom.js"></script><script defer src="/public/editor.js"></script>
@@ -13,11 +13,11 @@
 <div class="app-shell">
   {{template "sidebar" .}}
   <div class="main-shell">
-    <header class="topbar"><span>Workspace <span class="slash">/</span> <strong>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}}</strong></span>
+    <header class="topbar"><span>Workspace <span class="slash">/</span> <strong>{{if eq .Section "team"}}Teams &amp; users{{else if eq .Section "records"}}Agent records{{else}}Instructions &amp; rules{{end}}{{with .Filter}} · Search “{{.}}”{{end}}</strong></span>
       <div class="topbar-right">{{template "theme-picker" .}}<span class="user-badge" title="{{.User.Username}}">{{.User.DisplayName}}</span><form action="/logout/" method="post" class="inline-form"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="secondary-button topbar-signout" type="submit">Sign out</button></form></div>
     </header>
     <main class="workspace-content admin-content">
-      <div class="page-heading"><div><p class="eyebrow">WORKSPACE / {{if eq .Section "team"}}ACCESS CONTROL{{else if eq .Section "records"}}REFERENCE{{else}}HUMAN GUIDANCE{{end}}</p><h1>{{if eq .Section "team"}}Teams, users &amp; permissions.{{else if eq .Section "records"}}The record of the work.{{else}}Shape how the agents work.{{end}}</h1><p class="intro">{{if eq .Section "team"}}Manage accounts, assign project access by team, and grant or revoke instruction editing.{{else if eq .Section "records"}}Browse agent-created tasks, notes, and history. These records are read-only.{{else}}Your preferences, shared rules, and workflow instructions, together.{{end}}</p></div></div>
+      <div class="page-heading"><div><p class="eyebrow">WORKSPACE / {{if eq .Section "team"}}ACCESS CONTROL{{else if eq .Section "records"}}REFERENCE{{else}}HUMAN GUIDANCE{{end}}</p><h1>{{if eq .Section "team"}}Teams, users &amp; permissions.{{else if eq .Section "records"}}The record of the work.{{else}}Shape how the agents work.{{end}}{{with .Filter}}<span class="filter-summary">Search “{{.}}”</span>{{end}}</h1><p class="intro">{{if eq .Section "team"}}Manage accounts, assign project access by team, and grant or revoke instruction editing.{{else if eq .Section "records"}}Browse agent-created tasks, notes, and history. These records are read-only.{{else}}Your preferences, shared rules, and workflow instructions, together.{{end}}</p></div></div>
       <div class="document-tabs" role="navigation" aria-label="Workspace administration">
         <a href="/admin/" {{if eq .Section "guidance"}}aria-current="page" class="is-current"{{end}}>Instructions &amp; rules <span>{{.GuidanceCount}}</span></a>
         <a href="/admin/?section=records" {{if eq .Section "records"}}aria-current="page" class="is-current"{{end}}>Agent records <span>{{.RecordsCount}}</span><small>Read-only</small></a>

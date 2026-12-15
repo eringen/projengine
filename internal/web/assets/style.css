@@ -2105,3 +2105,16 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
   .list-panel{padding:0 10px 10px}
   .list-line a{font-size:12px}
 }
+
+.topbar > span:first-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
+.coast .project-name{color:var(--accent-text)}
+.coast .view-name{font-size:.78em}
+.page-heading .filter-summary{display:block;margin-top:8px;color:var(--text-secondary);text-shadow:none;text-transform:none;font:500 13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+@media(min-width:701px){
+  .coast .heading-copy{max-width:50%}
+}
+@media(max-width:700px){
+  .coast .heading-copy{max-width:100%}
+  .coast .heading-actions{position:static}
+  .coast .filter-summary{font-size:12px}
+}
