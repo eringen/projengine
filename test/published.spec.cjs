@@ -105,6 +105,33 @@ test('published board and open details follow pushes while the checkout is locke
     expect(git(checkout,'rev-parse','origin/main')).toBe(data.commit);
     expect(git(checkout,'status','--porcelain')).toBe('');
     expect(errors).toEqual([]);
+    // A failed automatic push must not update the viewer until the signed retry.
+    await admin.goto(base+'/?view=board&attention=mine&project=demo');
+    const count=admin.locator('.queue-tabs a[aria-current] span');
+    await expect(count).toHaveText('0');
+    const search=admin.getByRole('searchbox');
+    await search.focus();
+    const hook=path.join(repo,'hooks','pre-receive');
+    await fs.writeFile(hook,'#!/bin/sh\nexit 1\n',{mode:0o700});
+    await page.locator('[data-open-create]').click();
+    await page.locator('#create-task-title').fill('Review pending publication');
+    await page.locator('#create-task-system').fill('demo');
+    await page.locator('.metadata-fields summary').click();
+    await page.locator('#metadata-unblock_owner').fill('admin');
+    await page.locator('#metadata-unblock_action').fill('Check the copy');
+    await page.getByRole('button',{name:'Create task',exact:true}).click();
+    await expect(page.locator('[data-publish-tasks]')).toBeVisible();
+    expect(git(repo,'rev-parse','main')).toBe(data.commit);
+    await expect(count).toHaveText('0');
+    await fs.unlink(hook);
+    await page.locator('[data-publish-tasks]').click();
+    await expect(count).toHaveText('1');
+    await expect(admin.locator('.queue-row')).toHaveCount(1);
+    await expect(admin.locator('.queue-row')).toContainText('Check the copy');
+    await expect(admin.locator('#project-filter')).toHaveValue('demo');
+    await expect(search).toBeFocused();
+    expect(git(repo,'cat-file','commit','main')).toContain('BEGIN SSH SIGNATURE');
+    expect(git(checkout,'status','--porcelain')).toBe('');
     await admin.close();
   } finally {
     await stop(holder); await stop(server);
