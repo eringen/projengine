@@ -2064,3 +2064,13 @@ nav a, .workspace-avatar, .connection i, .task-modal-form :is(input,select,texta
 .list-line .project-tag{grid-column:2}
 .list-line time{display:none}
 }
+
+.commands{padding:0;width:min(540px,92vw);border:1px solid var(--control-border);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 20px 80px #0005}
+.commands::backdrop{background:#10152280}
+.commands section{padding:16px}
+.commands input{width:100%;background:var(--input-bg);color:var(--ink);border:1px solid var(--control-border);border-radius:6px;padding:12px;font:inherit}
+.command-list{margin-top:12px;overflow:auto;max-height:48vh}
+.command-list button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 8px;border:0;text-align:left;font:inherit;font-size:14px;background:none;color:inherit;overflow-wrap:anywhere}
+.command-list button:hover,.command-list button.chosen{background:var(--surface-elevated);box-shadow:inset 3px 0 var(--accent-text)}
+.command-list small,.commands kbd{display:inline-block;color:var(--accent-text);min-width:68px;font-weight:bold}
+.commands kbd{min-width:110px}

@@ -985,5 +985,108 @@
     }
   });
 
+  function rank(value, query) {
+    const text = value.toLowerCase();
+    if (text === query) return 0;
+    if (text.startsWith(query)) return 1;
+    if (text.includes(query)) return 2;
+    let pos = -1;
+    for (const char of query) {
+      pos = text.indexOf(char, pos + 1);
+      if (pos < 0) return Infinity;
+    }
+    return 3;
+  }
+
+  function go(path) {
+    talkDOM.methods['open:'](workspace, path).catch(() => {});
+  }
+
+  function commands(help = false) {
+    if (modalOpen || authExpired || document.querySelector('dialog[open],.detail-panel')) return;
+    const dialog = el('dialog', {className:'commands', 'aria-label':help ? 'Keyboard shortcuts' : 'Commands'});
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('click', e => {if (e.target === dialog) dialog.close();});
+    const box = el('section');
+    dialog.append(box);
+    document.body.append(dialog);
+    if (help) {
+      box.append(el('h2',{text:'Keyboard shortcuts'}));
+      for (const [key,label] of [['⌘ K / Ctrl K','Find a task, project or command'],['C','New task'],['/','Search tasks'],['?','Keyboard shortcuts'],['Esc','Close']]) {
+        box.append(el('p',{},[el('kbd',{text:key}),label]));
+      }
+      box.append(el('button',{className:'secondary-button',text:'Close',onClick:()=>dialog.close()}));
+      dialog.showModal();
+      return;
+    }
+    const input = el('input',{type:'search',placeholder:'Jump to a task, project or command…','aria-label':'Find command',autocomplete:'off'});
+    const list = el('div', {className:'command-list'});
+    box.append(input,list);
+    const items = [];
+    const add = (kind,label,run,id='') => items.push({kind,label,run,id});
+    for (const [label,path] of Object.entries({
+      Overview:'/', 'Task board':'/?view=board', 'Task list':'/?view=list', Projects:'/?view=projects',
+      Attention:'/?view=board&attention=all', 'For you':'/?view=board&attention=mine',
+      'Ready to start':'/?view=board&claimable=1', Activity:'/?view=activity',Workflow:'/?view=workflow'
+    })) add('View',label,()=>go(path));
+    if (document.querySelector('[data-open-create]')) add('Action','New task',openCreateModal);
+    add('Action','Switch theme',()=>{
+      const select = document.querySelector('[data-theme-select]');
+      select.selectedIndex = (select.selectedIndex + 1) % select.length;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    if (document.querySelector('[data-publish-tasks]')) add('Action','Publish changes',()=>document.querySelector('[data-publish-tasks]')?.click());
+    add('Help','Keyboard shortcuts',()=>commands(true));
+    const tasks = visibleTasks();
+    for (const name of new Set(tasks.map(t => t[2]))) add('Project',name,()=>go('/?view=board&project='+encodeURIComponent(name)));
+    for (const [id,title] of tasks) add('Task',title,()=>go('/?view=board&task='+encodeURIComponent(id)),id);
+    let current = 0;
+    function select(index) {
+      if (!list.children.length) return;
+      current = (index + list.children.length) % list.children.length;
+      for (const [i,button] of Array.from(list.children).entries()) button.classList.toggle('chosen',i === current);
+      list.children[current].scrollIntoView({block:'nearest'});
+    }
+    function update() {
+      const query = input.value.trim().toLowerCase();
+      const results = items.map(item=>({...item,score:Math.min(rank(item.label,query),item.id ? rank(item.id,query) : Infinity)}))
+        .filter(item=>Number.isFinite(item.score)).sort((a,b)=>a.score-b.score).slice(0,50);
+      list.replaceChildren(...results.map(item=>el('button',{type:'button',onClick:()=>{dialog.close(); item.run();}},
+        [el('small',{text:item.kind}),item.label])));
+      if (!results.length) list.textContent='No matches';
+      select(0);
+    }
+    input.addEventListener('input',update);
+    input.addEventListener('keydown',e=>{
+      if (e.key==='Enter') {e.preventDefault();list.children[current]?.click();}
+      if (e.key==='ArrowDown' || e.key==='ArrowUp') {e.preventDefault(); select(current+(e.key==='ArrowDown'?1:-1));}
+    });
+    dialog.showModal();
+    update();
+    input.focus();
+  }
+
+  function visibleTasks() {
+    return JSON.parse(workspace.querySelector('[data-index]')?.dataset.index || '[]');
+  }
+
+  document.addEventListener('click',event=>{if (event.target.closest('[data-commands]')) commands();});
+  document.addEventListener('keydown',event=>{
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || modalOpen || authExpired ||
+        event.target.closest('input,textarea,select,[contenteditable]') || document.querySelector('dialog[open],.detail-panel')) return;
+    const key=event.key.toLowerCase();
+    if (event.metaKey || event.ctrlKey) {
+      if (key==='k') {event.preventDefault(); commands();}
+      return;
+    }
+    if (key==='?') commands(true);
+    else if (key==='c' && document.querySelector('[data-open-create]')) openCreateModal();
+    else if (key==='/') {
+      const input = workspace.querySelector('[name=q]');
+      if (input) input.focus(); else commands();
+    } else return;
+    event.preventDefault();
+  });
+
   sync();
 })();

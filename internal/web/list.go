@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -123,4 +124,13 @@ func (p *Page) makeList() {
 		add("", 0)
 		p.Groups = append(p.Groups, g)
 	}
+}
+
+func (p Page) TaskIndex() string {
+	rows := make([][3]string, 0, len(p.Snapshot.Tasks))
+	for _, t := range p.Snapshot.Tasks {
+		rows = append(rows, [3]string{t.ID, t.Title, t.System})
+	}
+	data, _ := json.Marshal(rows)
+	return string(data)
 }
