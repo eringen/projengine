@@ -1884,3 +1884,59 @@ h1 { font-size: 31px; letter-spacing: -1.1px; font-weight: 550; line-height: 1.2
 .metadata-fields p { margin: 10px 0; }
 .metadata-fields button { align-self: end; }
 .task-form-grid > label { min-width: 0; }
+
+/* Coastal panorama. The four 320 x 80 rows share the same pixel grid. */
+:root { --coast: 0%; }
+[data-theme="nord"] { --coast: 33.333333%; }
+[data-theme="solarized-light"] { --coast: 66.666667%; }
+[data-theme="adwaita"] { --coast: 100%; }
+.coast, .login-coast {
+  background: var(--surface);
+  overflow: hidden;
+  position: relative;
+}
+.coast::before, .login-coast::before {
+  content: "";
+  position: absolute;
+  background: url("/public/coast.png") right var(--coast) / 100% 400% no-repeat;
+  image-rendering: pixelated;
+  width: 640px;
+  height: 160px;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.coast {
+  min-height: 160px;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: start;
+  gap: 17px;
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.coast > * { position: relative; }
+.coast .eyebrow { margin-bottom: 10px; }
+.heading-copy { max-width: 100%; overflow-wrap: anywhere; }
+.coast .heading-actions { justify-content: start; }
+.coast .source-stamp { text-align: left; }
+.login-coast { height: 116px; margin: -12px -14px 20px; }
+.login-coast::before { width: 464px; height: 116px; }
+@media (max-width: 1160px) {
+  .coast::before { width: 560px; height: 140px; }
+  .coast { min-height: 140px; padding: 16px; gap: 13px; }
+}
+@media (max-width: 1040px) and (min-width: 701px) {
+  .coast::before { width: 56%; height: auto; aspect-ratio: 4; }
+  .coast .heading-copy, .coast .heading-actions { max-width: 52%; }
+}
+@media (max-width: 700px) {
+  .coast { padding: 14px 14px 100px; gap: 12px; min-height: 0; }
+  .coast::before { width: 100%; height: 88px; min-width: 352px; }
+  .coast .eyebrow { margin-bottom: 6px; }
+  .coast .heading-actions { gap: 9px; }
+  .login-coast { height: 80px; }
+  .login-coast::before { width: 320px; height: 80px; }
+}
